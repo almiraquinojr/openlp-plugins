@@ -56,9 +56,13 @@ class FakeServer(object):
         results = []
         for song in songs:
             stored = self.songs.get(song['uuid'])
+            deleting = song.get('deleted') is True
             if stored is None:
-                status = 'created'
-            elif stored['openlyrics'] == song['openlyrics'] and stored['title'] == song['title']:
+                status = 'unchanged' if deleting else 'created'
+            elif deleting and stored['deleted']:
+                status = 'unchanged'
+            elif (not deleting and not stored['deleted'] and stored['openlyrics'] == song['openlyrics'] and
+                  stored['title'] == song['title']):
                 status = 'unchanged'
             elif song.get('base_revision') == stored['revision']:
                 status = 'updated'
@@ -66,15 +70,22 @@ class FakeServer(object):
                 status = 'conflict'
             if status in ('created', 'updated'):
                 self.revision += 1
-                stored = dict(song, revision=self.revision, pushed_by=instance or None)
-                stored.pop('base_revision', None)
+                if deleting:
+                    stored = dict(stored, revision=self.revision, pushed_by=instance or None, deleted=True)
+                else:
+                    stored = dict(song, revision=self.revision, pushed_by=instance or None, deleted=False)
+                    stored.pop('base_revision', None)
                 self.songs[song['uuid']] = stored
-            results.append({'uuid': song['uuid'], 'status': status, 'revision': stored['revision']})
+            results.append({'uuid': song['uuid'], 'status': status,
+                            'revision': stored['revision'] if stored else None,
+                            'title': stored['title'] if stored and (deleting or status == 'conflict') else
+                            song.get('title')})
         return {'results': results, 'cursor': self.revision}
 
-    def changes(self, since):
+    def changes(self, since, include_deleted=True):
         while True:
-            page = sorted((s for s in self.songs.values() if s['revision'] > since),
+            page = sorted((s for s in self.songs.values() if s['revision'] > since and
+                           (include_deleted or not s['deleted'])),
                           key=lambda s: s['revision'])[:self.page_size]
             if not page:
                 return
@@ -85,15 +96,23 @@ class FakeServer(object):
 
 class FakeClient(object):
     """What a :class:`SyncClient` does, talking to a :class:`FakeServer` under one computer's name."""
-    def __init__(self, server, instance):
+    def __init__(self, server, instance, supports_deletions=True):
         self.server = server
         self.instance = instance
+        self.supports_deletions = supports_deletions
 
     def push(self, songs):
         return self.server.push(songs, self.instance)
 
     def changes(self, since):
-        return self.server.changes(since)
+        return self.server.changes(since, self.supports_deletions)
+
+    def list_songs(self):
+        return [{key: value for key, value in song.items() if key != 'openlyrics'}
+                for song in self.server.songs.values()]
+
+    def song_xml(self, song_uuid):
+        return self.server.songs[song_uuid]['openlyrics']
 
 
 class Instance(object):
@@ -580,20 +599,255 @@ def test_push_conflict_is_reported(instance_a, server):
     assert instance_a.links.get_all_objects(SongLink)[0].server_revision == 1
 
 
-def test_song_deleted_locally_stays_deleted(instance_a, instance_b):
-    """A song deleted on one install is not imported back there, and other installs keep it"""
+def _shared_song(instance_a, instance_b):
+    """Amazing Grace, added on A and synced to B."""
     song = instance_a.add_song('Amazing Grace.xml')
     instance_a.sync()
     instance_b.sync()
+    return song
+
+
+def test_deletion_reaches_other_instance(instance_a, instance_b, server):
+    """A song deleted on one install is deleted on the server and on the other install, and stays deleted"""
+    song = _shared_song(instance_a, instance_b)
+
+    instance_a.songs.delete_object(Song, song.id)
+    sent = instance_a.sync()
+    received = instance_b.sync()
+
+    assert [(entry.kind, entry.title, entry.computer) for entry in sent.entries] == \
+        [(Change.SENT_DELETE, 'Amazing Grace', 'a')]
+    assert [stored['deleted'] for stored in server.songs.values()] == [True]
+    assert [(entry.kind, entry.title, entry.computer) for entry in received.entries] == \
+        [(Change.RECEIVED_DELETE, 'Amazing Grace', 'a')]
+    assert instance_a.titles() == instance_b.titles() == []
+    assert instance_a.sync().entries == instance_b.sync().entries == []
+    assert [link.deleted for link in instance_b.links.get_all_objects(SongLink)] == [True]
+
+
+def test_deletion_named_by_server_when_title_unknown(instance_a, instance_b):
+    """A song deleted before its title was recorded here is logged with the server's title"""
+    song = _shared_song(instance_a, instance_b)
+    for link in instance_a.links.get_all_objects(SongLink):
+        link.title = None
+        instance_a.links.save_object(link)
+    instance_a.songs.delete_object(Song, song.id)
+
+    report = instance_a.sync()
+
+    assert [(entry.kind, entry.title) for entry in report.entries] == [(Change.SENT_DELETE, 'Amazing Grace')]
+    assert [link.title for link in instance_a.links.get_all_objects(SongLink)] == ['Amazing Grace']
+
+
+def test_deleted_song_never_seen_is_ignored(instance_a, instance_b):
+    """An install that never had a song does not import its deletion"""
+    song = instance_a.add_song('Amazing Grace.xml')
+    instance_a.sync()
+    instance_a.songs.delete_object(Song, song.id)
+    instance_a.sync()
+
+    report = instance_b.sync()
+
+    assert report.entries == [] and instance_b.titles() == []
+
+
+def test_deletion_without_server_support(instance_a, instance_b, server):
+    """With a server that does not keep deletions, a deleted song stays deleted here only"""
+    song = _shared_song(instance_a, instance_b)
+    instance_a.engine.client.supports_deletions = False
+    instance_b.engine.client.supports_deletions = False
 
     instance_a.songs.delete_object(Song, song.id)
     report = instance_a.sync()
+    instance_b.edit(instance_b.song(), 'Edited on B', datetime(2030, 1, 1))
+    instance_b.sync()
     instance_a.sync()
 
-    assert report.count(Change.RECEIVED_NEW) == 0
+    assert report.entries == []
+    assert [stored['deleted'] for stored in server.songs.values()] == [False]
     assert instance_a.titles() == []
-    assert [link.song_id for link in instance_a.links.get_all_objects(SongLink)] == [None]
-    assert instance_b.titles() == ['Amazing Grace']
+    assert instance_b.titles() == ['Edited on B']
+
+
+def test_deleted_there_edited_here_is_a_conflict(instance_a, instance_b, server):
+    """A song deleted on another install but edited here is left for the user"""
+    song = _shared_song(instance_a, instance_b)
+    instance_a.songs.delete_object(Song, song.id)
+    instance_a.sync()
+    instance_b.edit(instance_b.song(), 'Edited on B', datetime(2030, 1, 1))
+
+    report = instance_b.sync()
+
+    (conflict,) = report.conflicts
+    assert conflict.remote_deleted and not conflict.local_deleted
+    assert instance_b.titles() == ['Edited on B']
+
+
+def test_deleted_there_keep_mine_restores_everywhere(instance_a, instance_b, server):
+    """Keeping the edited song undeletes it on the server, and the deleting install gets it back"""
+    song = _shared_song(instance_a, instance_b)
+    instance_a.songs.delete_object(Song, song.id)
+    instance_a.sync()
+    instance_b.edit(instance_b.song(), 'Edited on B', datetime(2030, 1, 1))
+    report = instance_b.sync()
+
+    instance_b.engine.resolve(report.conflicts[0], Choice.KEEP_MINE)
+    back = instance_a.sync()
+
+    assert [stored['deleted'] for stored in server.songs.values()] == [False]
+    assert [(entry.kind, entry.title) for entry in back.entries] == [(Change.RECEIVED_RESTORE, 'Edited on B')]
+    assert instance_a.titles() == ['Edited on B']
+    assert instance_a.sync().entries == []
+
+
+def test_deleted_there_keep_theirs_deletes_here(instance_a, instance_b, server):
+    """Accepting the deletion removes the song here"""
+    song = _shared_song(instance_a, instance_b)
+    instance_a.songs.delete_object(Song, song.id)
+    instance_a.sync()
+    instance_b.edit(instance_b.song(), 'Edited on B', datetime(2030, 1, 1))
+    report = instance_b.sync()
+
+    result = instance_b.engine.resolve(report.conflicts[0], Choice.KEEP_THEIRS)
+
+    assert [entry.kind for entry in result.entries] == [Change.RECEIVED_DELETE]
+    assert instance_b.titles() == []
+    assert instance_b.sync().entries == []
+
+
+def test_deleted_here_edited_there_is_a_conflict(instance_a, instance_b, server):
+    """A song deleted here before syncing, while another install edited it, is left for the user"""
+    song = _shared_song(instance_a, instance_b)
+    instance_b.edit(instance_b.song(), 'Edited on B', datetime(2030, 1, 1))
+    instance_b.sync()
+    instance_a.songs.delete_object(Song, song.id)
+
+    report = instance_a.sync()
+
+    (conflict,) = report.conflicts
+    assert conflict.local_deleted and conflict.local_xml is None and conflict.title == 'Amazing Grace'
+    assert [stored['deleted'] for stored in server.songs.values()] == [False]
+
+    instance_a.engine.resolve(conflict, Choice.KEEP_THEIRS)
+    assert instance_a.titles() == ['Edited on B']
+    assert instance_a.sync().entries == []
+
+
+def test_deleted_here_edited_there_keep_deleted(instance_a, instance_b, server):
+    """Keeping the deletion deletes the song on the server and then on the other install"""
+    song = _shared_song(instance_a, instance_b)
+    instance_b.edit(instance_b.song(), 'Edited on B', datetime(2030, 1, 1))
+    instance_b.sync()
+    instance_a.songs.delete_object(Song, song.id)
+    report = instance_a.sync()
+
+    result = instance_a.engine.resolve(report.conflicts[0], Choice.KEEP_MINE)
+    received = instance_b.sync()
+
+    assert [entry.kind for entry in result.entries] == [Change.SENT_DELETE]
+    assert [entry.kind for entry in received.entries] == [Change.RECEIVED_DELETE]
+    assert instance_a.titles() == instance_b.titles() == []
+
+
+def test_keep_both_refused_for_deletions(instance_a, instance_b):
+    song = _shared_song(instance_a, instance_b)
+    instance_a.songs.delete_object(Song, song.id)
+    instance_a.sync()
+    instance_b.edit(instance_b.song(), 'Edited on B', datetime(2030, 1, 1))
+    report = instance_b.sync()
+
+    with pytest.raises(ValueError):
+        instance_b.engine.resolve(report.conflicts[0], Choice.KEEP_BOTH)
+
+
+def test_restore_deleted_song(instance_a, instance_b, server):
+    """A deleted song is listed, restored here with its last version, and comes back on the other install"""
+    song = _shared_song(instance_a, instance_b)
+    instance_a.songs.delete_object(Song, song.id)
+    instance_a.sync()
+    instance_b.sync()
+
+    (deleted,) = instance_b.engine.deleted_songs()
+    result = instance_b.engine.restore(deleted)
+    back = instance_a.sync()
+
+    assert (deleted['title'], deleted['pushed_by']) == ('Amazing Grace', 'a')
+    assert [(entry.kind, entry.title) for entry in result.entries] == [(Change.SENT_RESTORE, 'Amazing Grace')]
+    assert instance_b.titles() == instance_a.titles() == ['Amazing Grace']
+    assert [(entry.kind, entry.computer) for entry in back.entries] == [(Change.RECEIVED_RESTORE, 'b')]
+    assert instance_b.engine.deleted_songs() == []
+    assert instance_b.sync().entries == []
+
+
+def test_restore_list_skips_songs_still_here(instance_a, instance_b):
+    """A song deleted elsewhere but still in this library (not synced yet) is not offered for restoring"""
+    song = _shared_song(instance_a, instance_b)
+    instance_a.songs.delete_object(Song, song.id)
+    instance_a.sync()
+
+    assert instance_b.engine.deleted_songs() == []
+    assert [s['title'] for s in instance_a.engine.deleted_songs()] == ['Amazing Grace']
+
+
+def test_restore_needs_server_support(instance_a):
+    instance_a.engine.client.supports_deletions = False
+
+    with pytest.raises(SyncError, match='does not keep deleted songs'):
+        instance_a.engine.deleted_songs()
+
+
+def test_restore_twice_is_harmless(instance_a, instance_b, server):
+    """Two installs restoring the same song end up with one song each, the same one"""
+    song = _shared_song(instance_a, instance_b)
+    instance_a.songs.delete_object(Song, song.id)
+    instance_a.sync()
+    instance_b.sync()
+    (deleted,) = instance_b.engine.deleted_songs()
+    instance_a.engine.restore(instance_a.engine.deleted_songs()[0])
+
+    instance_b.engine.restore(deleted)
+
+    assert instance_a.titles() == instance_b.titles() == ['Amazing Grace']
+    assert instance_a.sync().entries == instance_b.sync().entries == []
+
+
+def test_restore_when_server_changed_meanwhile(instance_a, instance_b, server):
+    """Restoring against an out-of-date list fails, and leaves the song deleted here"""
+    song = _shared_song(instance_a, instance_b)
+    instance_a.songs.delete_object(Song, song.id)
+    instance_a.sync()
+    instance_b.sync()
+    (deleted,) = instance_b.engine.deleted_songs()
+    instance_a.engine.restore(instance_a.engine.deleted_songs()[0])
+    instance_a.edit(instance_a.song(), 'Restored and edited on A', datetime(2030, 1, 1))
+    instance_a.sync()
+
+    with pytest.raises(SyncError, match='changed on the server meanwhile'):
+        instance_b.engine.restore(deleted)
+
+    assert instance_b.titles() == []
+    assert [(link.song_id, link.deleted) for link in instance_b.links.get_all_objects(SongLink)] == [(None, True)]
+    report = instance_b.sync()
+    assert [entry.kind for entry in report.entries] == [Change.RECEIVED_RESTORE]
+    assert instance_b.titles() == ['Restored and edited on A']
+
+
+def test_link_database_gains_new_columns(temp_folder):
+    """A link database from before deletions synced gets the title and deleted columns"""
+    import sqlite3
+    path = Path(temp_folder) / 'old-links.sqlite'
+    db = sqlite3.connect(path)
+    db.execute('CREATE TABLE song_links (id INTEGER PRIMARY KEY, song_id INTEGER, song_created DATETIME, '
+               'uuid VARCHAR(36) NOT NULL, server_revision INTEGER, local_modified DATETIME)')
+    db.execute("INSERT INTO song_links (song_id, uuid) VALUES (1, 'u')")
+    db.commit()
+    db.close()
+
+    with patch('openlp.core.db.manager.init_url', return_value='sqlite://'):
+        links = DBManager('songsync', None, session=init_links_schema(f'sqlite:///{path}'))
+
+    (link,) = links.get_all_objects(SongLink)
+    assert (link.uuid, link.title, link.deleted) == ('u', None, False)
 
 
 def test_reused_song_id_gets_new_uuid(instance_a, server):

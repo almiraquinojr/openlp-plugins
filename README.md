@@ -68,7 +68,12 @@ The result window lists every song received or sent, with the computer that chan
   two separate songs (this computer's copy is named "Title (this computer's name)", unless the title already
   ends that way). Each choice is applied on
   the server straight away. *Decide Later* leaves the song as it is; the next sync shows the conflict again.
-- **Deleting.** A song deleted here stays deleted here, but is not deleted on the server or other computers.
+- **Deleting.** A song deleted here is deleted on the server, and on the other computers at their next sync
+  (logged as "Deleted there, removed here"). If another computer edited the song meanwhile, it is a conflict:
+  keep the song everywhere, or let it go. The server keeps each deleted song's last version, so
+  *Tools > Restore Deleted Songs…* can bring it back: here at once, and on the other computers at their next
+  sync. A server without deletion support (no `deletions` in `/health`'s `features`) is never sent deletions:
+  there a deleted song stays deleted on this computer only.
 - **Changing server.** Pointing the plugin at a different server URL starts that server from scratch:
   everything is pulled and pushed again, keeping the same UUIDs. The same happens when the server at the same
   URL was reset or replaced: before every sync the plugin checks the server's ID and latest revision
@@ -78,13 +83,15 @@ The result window lists every song received or sent, with the computer that chan
 
 All requests send `Authorization: Bearer <token>`.
 
-**Server ID:** `GET <server>/health` (no token needed) returns `{"status": "ok", "protocol": 1, "server_id": "…", "revision": 7}`.
+**Server ID:** `GET <server>/health` (no token needed) returns
+`{"status": "ok", "protocol": 1, "server_id": "…", "revision": 7, "features": ["deletions"]}`.
 The ID must stay the same for as long as the server keeps its data, and change when the data is reset.
 `revision` is the latest stored revision; a client whose cursor is past it knows the server lost data. Both are
 optional: without them a server is recognised by its URL only.
 
-**Pull:** `GET <server>/api/songs/changes?since=<cursor>` returns songs with a revision above `since`,
-oldest first. Repeat with the returned `cursor` while `more` is true.
+**Pull:** `GET <server>/api/songs/changes?since=<cursor>&include_deleted=1` returns songs with a revision above
+`since`, oldest first. Repeat with the returned `cursor` while `more` is true. Deleted songs are only included
+with `include_deleted=1`, marked `"deleted": true`.
 
 ```json
 {"songs": [{"uuid": "…", "title": "…", "last_modified": "2026-12-01T09:30:00", "openlyrics": "<song …>",
@@ -95,11 +102,15 @@ oldest first. Repeat with the returned `cursor` while `more` is true.
 **Push:** `POST <server>/api/songs/sync`
 
 ```json
-{"client": "openlp-songsync", "version": "0.3.0", "protocol": 1, "instance": "Church",
+{"client": "openlp-songsync", "version": "0.4.0", "protocol": 1, "instance": "Church",
  "songs": [{"uuid": "…", "title": "…", "last_modified": "…", "openlyrics": "<song …>", "base_revision": 7}]}
 ```
 
 `instance` is the name of the pushing computer; the server keeps it with each song as `pushed_by`.
+A song sent as `{"uuid": "…", "deleted": true, "base_revision": 7}` (no lyrics) deletes it: the server marks it
+deleted under a new revision and keeps its last version. Pushing the song again against that revision restores
+it. `GET <server>/api/songs` lists every song with its `deleted` flag, and `GET <server>/api/songs/<uuid>`
+returns a song's last OpenLyrics XML, deleted or not.
 `base_revision` is the server revision the edit is based on (`null` for a song the server has never seen).
 The server replies with one result per song: `created`, `updated` (base revision was current),
 `unchanged` (same content), or `conflict` (the server's copy changed since `base_revision`; nothing stored).

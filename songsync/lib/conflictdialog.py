@@ -174,21 +174,44 @@ class ConflictDialog(QtWidgets.QDialog):
         other = conflict.remote_computer or translate('SongSyncPlugin.ConflictDialog', 'Another computer')
         self.title_label.setText(translate('SongSyncPlugin.ConflictDialog', 'Conflict {number} of {total}: {title}')
                                  .format(number=self.index + 1, total=len(self.conflicts), title=conflict.title))
-        self.info_label.setText(translate('SongSyncPlugin.ConflictDialog',
-                                          'This song was changed on this computer and on {other} since the last sync. '
-                                          'Choose the version every computer should keep.').format(other=other))
+        if conflict.remote_deleted:
+            info = translate('SongSyncPlugin.ConflictDialog',
+                             'This song was changed on this computer but deleted on {other} since the last sync. '
+                             'Keep it on every computer, or delete it here too.')
+        elif conflict.local_deleted:
+            info = translate('SongSyncPlugin.ConflictDialog',
+                             'This song was deleted on this computer but changed on {other} since the last sync. '
+                             'Keep it deleted everywhere, or bring back {other}\u2019s version.')
+        else:
+            info = translate('SongSyncPlugin.ConflictDialog',
+                             'This song was changed on this computer and on {other} since the last sync. '
+                             'Choose the version every computer should keep.')
+        self.info_label.setText(info.format(other=other))
         edited = translate('SongSyncPlugin.ConflictDialog', 'edited {time}')
+        deleted = translate('SongSyncPlugin.ConflictDialog', 'deleted {time}')
         self.left_label.setText('<b>{name}</b> {this} · {edited}'.format(
             name=html.escape(self.instance), this=translate('SongSyncPlugin.ConflictDialog', '(this computer)'),
-            edited=edited.format(time=format_time(conflict.local_modified))))
+            edited=(deleted if conflict.local_deleted else edited).format(
+                time=format_time(conflict.local_modified))).rstrip())
         self.right_label.setText('<b>{name}</b> · {edited}'.format(
-            name=html.escape(other), edited=edited.format(time=format_time(conflict.remote_modified))))
-        self.diff_browser.setHtml(render_rows(compare_songs(conflict.local_xml, conflict.remote['openlyrics']),
-                                              self._is_dark()))
-        self.mine_radio.setText(translate('SongSyncPlugin.ConflictDialog', '{name}\u2019s version (this computer)')
-                                .format(name=self.instance))
-        self.theirs_radio.setText(translate('SongSyncPlugin.ConflictDialog', '{name}\u2019s version')
-                                  .format(name=other))
+            name=html.escape(other), edited=(deleted if conflict.remote_deleted else edited).format(
+                time=format_time(conflict.remote_modified))).rstrip())
+        right_xml = None if conflict.remote_deleted else conflict.remote['openlyrics']
+        self.diff_browser.setHtml(render_rows(compare_songs(conflict.local_xml, right_xml), self._is_dark()))
+        if conflict.remote_deleted:
+            self.mine_radio.setText(translate('SongSyncPlugin.ConflictDialog', 'Keep it ({name}\u2019s version)')
+                                    .format(name=self.instance))
+            self.theirs_radio.setText(translate('SongSyncPlugin.ConflictDialog', 'Delete it here too'))
+        elif conflict.local_deleted:
+            self.mine_radio.setText(translate('SongSyncPlugin.ConflictDialog', 'Keep it deleted'))
+            self.theirs_radio.setText(translate('SongSyncPlugin.ConflictDialog', 'Bring back {name}\u2019s version')
+                                      .format(name=other))
+        else:
+            self.mine_radio.setText(translate('SongSyncPlugin.ConflictDialog', '{name}\u2019s version (this computer)')
+                                    .format(name=self.instance))
+            self.theirs_radio.setText(translate('SongSyncPlugin.ConflictDialog', '{name}\u2019s version')
+                                      .format(name=other))
+        self.both_radio.setVisible(not (conflict.local_deleted or conflict.remote_deleted))
         self.both_radio.setText(translate('SongSyncPlugin.ConflictDialog', 'Both, as two separate songs'))
         self.both_radio.setToolTip(translate('SongSyncPlugin.ConflictDialog',
                                              'Keeps {other}\u2019s version under this title, and this computer\u2019s '

@@ -32,6 +32,7 @@ Run *Tools > Sync Songs* and reload <http://127.0.0.1:8080/>.
 | GET    | `/`                         | none   | HTML overview of songs and recent pushes                   |
 | GET    | `/health`                   | none   | Liveness check, protocol, server ID and latest revision    |
 
+Deleted songs are kept, marked deleted, so they can be restored; the overview page shows them as *(deleted)*.
 Songs are keyed by the UUID the plugin assigns. Each stored change gets the next revision number; an update
 is only stored when its `base_revision` matches the current one, otherwise it is reported as a `conflict`.
 The database gets a random server ID when it is first created. `docker compose down -v` deletes it, and the

@@ -166,11 +166,14 @@ def compare_songs(left_xml, right_xml):
     """
     Compare two versions of a song.
 
-    :param str left_xml: This computer's version, as OpenLyrics XML.
-    :param str right_xml: The other computer's version, as OpenLyrics XML.
+    :param str left_xml: This computer's version, as OpenLyrics XML, or None when it deleted the song.
+    :param str right_xml: The other computer's version, as OpenLyrics XML, or None when it deleted the song.
     :return: A list of :class:`Row`; identical verses are folded into one ``fold`` row per run.
     """
-    left, right = parse_song(left_xml), parse_song(right_xml)
+    # With one side deleted, the other is shown whole, on its own side.
+    one_sided = not left_xml or not right_xml
+    left = parse_song(left_xml) if left_xml else SongContent()
+    right = parse_song(right_xml) if right_xml else SongContent()
     rows = _value_rows('Title', left.title, right.title)
     left_verses, right_verses = dict(left.verses), dict(right.verses)
     folded, folded_lines = [], 0
@@ -189,7 +192,9 @@ def compare_songs(left_xml, right_xml):
             folded_lines += len(left_lines)
             continue
         flush()
-        if left_lines is None:
+        if one_sided:
+            pass
+        elif left_lines is None:
             label += ' (only on the other computer)'
         elif right_lines is None:
             label += ' (only on this computer)'

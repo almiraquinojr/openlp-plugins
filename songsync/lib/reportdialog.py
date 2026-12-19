@@ -32,6 +32,7 @@ from .sync import Change
 
 RECEIVED_COLOR, SENT_COLOR, WARNING_COLOR, ERROR_COLOR, DONE_COLOR = '#5aa2ea', '#4caf50', '#f0b400', '#e53935', \
     '#4caf50'
+DELETE_COLOR = '#e57373'
 # Which entries each tab shows, in tab order.
 TABS = ('all', 'received', 'sent', 'conflicts')
 TAB_KINDS = {
@@ -47,8 +48,12 @@ def describe(kind):
     return {
         Change.RECEIVED_NEW: translate('SongSyncPlugin.ReportDialog', 'Received new song'),
         Change.RECEIVED_UPDATE: translate('SongSyncPlugin.ReportDialog', 'Received update'),
+        Change.RECEIVED_DELETE: translate('SongSyncPlugin.ReportDialog', 'Deleted there, removed here'),
+        Change.RECEIVED_RESTORE: translate('SongSyncPlugin.ReportDialog', 'Restored there, back here'),
         Change.SENT_NEW: translate('SongSyncPlugin.ReportDialog', 'Sent new song'),
         Change.SENT_UPDATE: translate('SongSyncPlugin.ReportDialog', 'Sent update'),
+        Change.SENT_DELETE: translate('SongSyncPlugin.ReportDialog', 'Deleted here, sent'),
+        Change.SENT_RESTORE: translate('SongSyncPlugin.ReportDialog', 'Restored here, sent'),
         Change.CONFLICT: translate('SongSyncPlugin.ReportDialog', 'Conflict: changed on both'),
         Change.RETRY: translate('SongSyncPlugin.ReportDialog', 'Changed elsewhere meanwhile: next sync'),
         Change.FAILED: translate('SongSyncPlugin.ReportDialog', 'Could not import'),
@@ -56,6 +61,10 @@ def describe(kind):
 
 
 def entry_icon(kind):
+    if kind in (Change.RECEIVED_DELETE, Change.SENT_DELETE):
+        return qta.icon('mdi.delete', color=DELETE_COLOR)
+    if kind in (Change.RECEIVED_RESTORE, Change.SENT_RESTORE):
+        return qta.icon('mdi.restore', color=RECEIVED_COLOR)
     if kind in Change.RECEIVED:
         return qta.icon('mdi.download', color=RECEIVED_COLOR)
     if kind in Change.SENT:
@@ -86,7 +95,6 @@ class SyncReportDialog(QtWidgets.QDialog):
         self.setObjectName('SyncReportDialog')
         self.setWindowFlags(self.windowFlags() & ~QtCore.Qt.WindowContextHelpButtonHint)
         self.setWindowTitle(translate('SongSyncPlugin.ReportDialog', 'Sync Songs'))
-        self.resize(860, 560)
         layout = QtWidgets.QVBoxLayout(self)
 
         header = QtWidgets.QHBoxLayout()
@@ -146,10 +154,20 @@ class SyncReportDialog(QtWidgets.QDialog):
         header_view.setStretchLastSection(False)
         header_view.setSectionResizeMode(0, QtWidgets.QHeaderView.Fixed)
         header_view.setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
-        self.log_tree.setColumnWidth(0, 30)
-        self.log_tree.setColumnWidth(2, 260)
-        self.log_tree.setColumnWidth(3, 120)
-        self.log_tree.setColumnWidth(4, 110)
+        # Size the columns to their text, leaving the rest to the song titles.
+        metrics = QtGui.QFontMetrics(label_font)
+        padding = metrics.averageCharWidth() * 3
+
+        def fit(*texts):
+            return max(metrics.horizontalAdvance(text) for text in texts if text is not None) + padding
+
+        widths = [30,
+                  fit(*(describe(entry.kind) for entry in report.entries), self.log_tree.headerItem().text(2)),
+                  fit(*(entry.computer for entry in report.entries), self.log_tree.headerItem().text(3)),
+                  fit('18 Dec 19:41', self.log_tree.headerItem().text(4))]
+        for column, width in zip((0, 2, 3, 4), widths):
+            self.log_tree.setColumnWidth(column, width)
+        self.resize(max(860, sum(widths) + fit('W' * 28) + 40), 560)
         layout.addWidget(self.log_tree, 1)
 
         self.button_box = QtWidgets.QDialogButtonBox(self)

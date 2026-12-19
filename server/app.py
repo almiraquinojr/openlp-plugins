@@ -43,6 +43,8 @@ MAX_BODY_BYTES = 50 * 1024 * 1024
 DEFAULT_CHANGES_LIMIT = 200
 MAX_CHANGES_LIMIT = 1000
 PROTOCOL_VERSION = 1
+# Optional parts of the protocol this server supports, listed by /health.
+FEATURES = ['deletions']
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS songs (
@@ -52,7 +54,8 @@ CREATE TABLE IF NOT EXISTS songs (
     openlyrics TEXT NOT NULL,
     revision INTEGER NOT NULL UNIQUE,
     received_at TEXT NOT NULL,
-    pushed_by TEXT
+    pushed_by TEXT,
+    deleted INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS syncs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -109,9 +112,10 @@ def init_db():
             db.execute('DROP TABLE IF EXISTS meta')
         db.executescript(SCHEMA)
         # Columns added after the first release of this server.
-        for table, column in (('songs', 'pushed_by'), ('syncs', 'instance')):
+        for table, column, declaration in (('songs', 'pushed_by', 'TEXT'), ('syncs', 'instance', 'TEXT'),
+                                           ('songs', 'deleted', 'INTEGER NOT NULL DEFAULT 0')):
             if column not in {row['name'] for row in db.execute(f'PRAGMA table_info({table})')}:
-                db.execute(f'ALTER TABLE {table} ADD COLUMN {column} TEXT')
+                db.execute(f'ALTER TABLE {table} ADD COLUMN {column} {declaration}')
         # Created once per database. A new database (or deleted volume) gets a new id, which tells clients that
         # this server no longer has what they sent before.
         db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('server_id', ?)", (str(uuid.uuid4()),))
@@ -148,10 +152,17 @@ def validate_song(song):
         return 'each song must be an object'
     if normalise_uuid(song.get('uuid')) is None:
         return 'uuid must be a UUID string'
-    if not isinstance(song.get('title'), str):
-        return 'title must be a string'
-    if not isinstance(song.get('openlyrics'), str) or not song['openlyrics'].strip():
-        return 'openlyrics must be a non-empty string'
+    if song.get('deleted', False) not in (True, False):
+        return 'deleted must be true or false'
+    if song.get('deleted'):
+        # A deletion needs no content: the server keeps the last version, so the song can be restored.
+        if song.get('title') is not None and not isinstance(song['title'], str):
+            return 'title must be a string'
+    else:
+        if not isinstance(song.get('title'), str):
+            return 'title must be a string'
+        if not isinstance(song.get('openlyrics'), str) or not song['openlyrics'].strip():
+            return 'openlyrics must be a non-empty string'
     if song.get('last_modified') is not None and not isinstance(song['last_modified'], str):
         return 'last_modified must be a string or null'
     base = song.get('base_revision')
@@ -166,7 +177,8 @@ def current_cursor(db):
 
 def song_json(row, with_lyrics=True):
     data = {'uuid': row['uuid'], 'title': row['title'], 'last_modified': row['last_modified'],
-            'revision': row['revision'], 'pushed_by': row['pushed_by']}
+            'revision': row['revision'], 'pushed_by': row['pushed_by'], 'deleted': bool(row['deleted']),
+            'received_at': row['received_at']}
     if with_lyrics:
         data['openlyrics'] = row['openlyrics']
     return data
@@ -176,7 +188,7 @@ def song_json(row, with_lyrics=True):
 def health():
     db = get_db()
     return jsonify({'status': 'ok', 'protocol': PROTOCOL_VERSION, 'server_id': SERVER_ID,
-                    'revision': current_cursor(db)})
+                    'revision': current_cursor(db), 'features': FEATURES})
 
 
 @app.post('/api/songs/sync')
@@ -190,6 +202,9 @@ def sync_songs():
     * ``unchanged``: the stored song already has this exact content.
     * ``conflict``: someone else changed the song since ``base_revision``; nothing was stored. The client should
       pull the song and decide.
+
+    A song with ``"deleted": true`` deletes the song: it is kept, marked deleted, under a new revision, so other
+    clients learn of it and it can be restored by pushing it again against that revision.
     """
     if not is_authorised():
         return error(401, 'invalid or missing API token')
@@ -212,28 +227,42 @@ def sync_songs():
         for song in body['songs']:
             song_uuid = normalise_uuid(song['uuid'])
             row = db.execute('SELECT * FROM songs WHERE uuid = ?', (song_uuid,)).fetchone()
+            deleting = song.get('deleted') is True
             if row is None:
-                status = 'created'
-            elif row['openlyrics'] == song['openlyrics'] and row['title'] == song['title']:
+                # A deletion of a song this server never had has nothing to record.
+                status = 'unchanged' if deleting else 'created'
+            elif deleting and row['deleted']:
+                status = 'unchanged'
+            elif (not deleting and not row['deleted'] and row['openlyrics'] == song['openlyrics'] and
+                  row['title'] == song['title']):
                 status = 'unchanged'
             elif song.get('base_revision') == row['revision']:
                 status = 'updated'
             else:
                 status = 'conflict'
             counts[status] += 1
-            if status in ('created', 'updated'):
+            if status == 'updated' and deleting:
+                revision = next_revision
+                next_revision += 1
+                db.execute('UPDATE songs SET deleted = 1, revision = ?, received_at = ?, pushed_by = ?, '
+                           'last_modified = COALESCE(?, last_modified) WHERE uuid = ?',
+                           (revision, now, instance, song.get('last_modified'), song_uuid))
+            elif status in ('created', 'updated'):
                 revision = next_revision
                 next_revision += 1
                 db.execute('INSERT INTO songs (uuid, title, last_modified, openlyrics, revision, received_at, '
                            'pushed_by) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(uuid) DO UPDATE SET '
                            'title = excluded.title, last_modified = excluded.last_modified, '
                            'openlyrics = excluded.openlyrics, revision = excluded.revision, '
-                           'received_at = excluded.received_at, pushed_by = excluded.pushed_by',
+                           'received_at = excluded.received_at, pushed_by = excluded.pushed_by, deleted = 0',
                            (song_uuid, song['title'], song.get('last_modified'), song['openlyrics'], revision,
                             now, instance))
             else:
-                revision = row['revision']
-            results.append({'uuid': song_uuid, 'status': status, 'revision': revision})
+                revision = row['revision'] if row is not None else None
+            # The stored title, which names a deleted song for a client that no longer has it.
+            stored_title = row['title'] if row is not None and (deleting or status == 'conflict') else \
+                song.get('title')
+            results.append({'uuid': song_uuid, 'status': status, 'revision': revision, 'title': stored_title})
         db.execute('INSERT INTO syncs (received_at, instance, client, version, song_count, created, updated, '
                    'unchanged, conflicts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
                    (now, instance, str(body.get('client', ''))[:100], str(body.get('version', ''))[:50],
@@ -257,7 +286,9 @@ def song_changes():
         return error(401, 'invalid or missing API token')
     since = request.args.get('since', 0, type=int)
     limit = min(max(request.args.get('limit', DEFAULT_CHANGES_LIMIT, type=int), 1), MAX_CHANGES_LIMIT)
-    rows = get_db().execute('SELECT * FROM songs WHERE revision > ? ORDER BY revision LIMIT ?',
+    # Clients that do not ask for deletions (they would import a deleted song as a new one) never see them.
+    deleted = 'AND deleted = 0 ' if request.args.get('include_deleted') != '1' else ''
+    rows = get_db().execute(f'SELECT * FROM songs WHERE revision > ? {deleted}ORDER BY revision LIMIT ?',
                             (since, limit + 1)).fetchall()
     more = len(rows) > limit
     rows = rows[:limit]
@@ -289,7 +320,9 @@ def index():
     songs = db.execute('SELECT * FROM songs ORDER BY title').fetchall()
     syncs = db.execute('SELECT * FROM syncs ORDER BY id DESC LIMIT 10').fetchall()
     song_rows = ''.join(
-        f'<tr><td>{html.escape(row["title"])}</td><td><code>{row["uuid"]}</code></td><td>{row["revision"]}</td>'
+        f'<tr class="{"deleted" if row["deleted"] else ""}"><td>{html.escape(row["title"])}'
+        f'{" <em>(deleted)</em>" if row["deleted"] else ""}</td><td><code>{row["uuid"]}</code></td>'
+        f'<td>{row["revision"]}</td>'
         f'<td>{html.escape(row["last_modified"] or "")}</td><td>{html.escape(row["pushed_by"] or "")}</td>'
         f'<td>{html.escape(row["received_at"])}</td></tr>'
         for row in songs) or '<tr><td colspan="6">No songs yet.</td></tr>'
@@ -302,7 +335,8 @@ def index():
     page = f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>SongSync test server</title>
 <style>body{{font-family:system-ui,sans-serif;margin:2rem;}}table{{border-collapse:collapse;margin-bottom:2rem;}}
-td,th{{border:1px solid #ccc;padding:.3rem .6rem;text-align:left;}}th{{background:#f3f3f3;}}</style></head>
+td,th{{border:1px solid #ccc;padding:.3rem .6rem;text-align:left;}}th{{background:#f3f3f3;}}
+tr.deleted td{{color:#666;}}</style></head>
 <body><h1>SongSync test server</h1>
 <p>Protocol v{PROTOCOL_VERSION} &middot; latest revision {current_cursor(db)}</p>
 <h2>Songs ({len(songs)})</h2>

@@ -25,7 +25,10 @@ Songs travel as OpenLyrics XML and are identified by a UUID stored in the plugin
 first pulls the server's changes since the last sync, then pushes local songs that are new or edited.
 
 When a song was edited both locally and on the server since the last sync, it is a conflict: the sync leaves
-it alone, and the user later chooses a version with :meth:`SyncEngine.resolve`. Deleted songs are not synced.
+it alone, and the user later chooses a version with :meth:`SyncEngine.resolve`.
+
+A song deleted here is deleted on the server too, when the server supports it (``deletions`` in ``/health``'s
+``features``); the server keeps its last version, so :meth:`SyncEngine.restore` can bring it back everywhere.
 """
 import logging
 import uuid
@@ -34,6 +37,8 @@ from datetime import datetime
 
 import requests
 
+from openlp.core.common.registry import Registry
+from openlp.plugins.songs.lib import delete_song
 from openlp.plugins.songs.lib.db import Song
 from openlp.plugins.songs.lib.openlyricsxml import OpenLyrics
 
@@ -46,6 +51,8 @@ PROTOCOL_VERSION = 1
 SYNC_ENDPOINT = '/api/songs/sync'
 CHANGES_ENDPOINT = '/api/songs/changes'
 HEALTH_ENDPOINT = '/health'
+SONGS_ENDPOINT = '/api/songs'
+DELETIONS = 'deletions'
 REQUEST_TIMEOUT = 30
 
 
@@ -59,14 +66,18 @@ class Change(object):
     """What happened to a song in a sync: the ``kind`` of a :class:`LogEntry`."""
     RECEIVED_NEW = 'received_new'
     RECEIVED_UPDATE = 'received_update'
+    RECEIVED_DELETE = 'received_delete'
+    RECEIVED_RESTORE = 'received_restore'
     SENT_NEW = 'sent_new'
     SENT_UPDATE = 'sent_update'
+    SENT_DELETE = 'sent_delete'
+    SENT_RESTORE = 'sent_restore'
     CONFLICT = 'conflict'
     RETRY = 'retry'
     FAILED = 'failed'
 
-    RECEIVED = (RECEIVED_NEW, RECEIVED_UPDATE)
-    SENT = (SENT_NEW, SENT_UPDATE)
+    RECEIVED = (RECEIVED_NEW, RECEIVED_UPDATE, RECEIVED_DELETE, RECEIVED_RESTORE)
+    SENT = (SENT_NEW, SENT_UPDATE, SENT_DELETE, SENT_RESTORE)
 
 
 class Choice(object):
@@ -87,12 +98,20 @@ class LogEntry:
 
 @dataclass
 class Conflict:
-    """A song edited on this computer and on another one since the last sync."""
+    """
+    A song changed on this computer and on another one since the last sync. Either change may be a deletion:
+    ``local_deleted`` (then ``local_xml`` is None) or :attr:`remote_deleted`.
+    """
     uuid: str
     title: str
     local_xml: str
     local_modified: datetime
     remote: dict
+    local_deleted: bool = False
+
+    @property
+    def remote_deleted(self):
+        return self.remote.get('deleted') is True
 
     @property
     def remote_computer(self):
@@ -147,6 +166,17 @@ def copy_title(title, instance, other_title=''):
     return title
 
 
+def deletion_payload(link):
+    """The dictionary pushed to the server to delete a song."""
+    return {
+        'uuid': link.uuid,
+        'title': link.title or '',
+        'deleted': True,
+        'last_modified': datetime.now().replace(microsecond=0).isoformat(),
+        'base_revision': link.server_revision,
+    }
+
+
 def song_to_payload(song, openlyrics, link):
     """
     Convert one song into the dictionary pushed to the server.
@@ -174,8 +204,14 @@ class SyncClient(object):
         self.api_token = api_token.strip()
         self.version = version
         self.instance = instance
+        # Optional protocol features of the server, from server_info().
+        self.features = set()
 
-    def _request(self, method, endpoint, **kwargs):
+    @property
+    def supports_deletions(self):
+        return DELETIONS in self.features
+
+    def _request(self, method, endpoint, raw=False, **kwargs):
         if not self.server_url:
             raise SyncError('No server URL is set. Enter one in Settings > SongSync.')
         headers = {'User-Agent': f'{CLIENT_NAME}/{self.version}'}
@@ -188,6 +224,8 @@ class SyncClient(object):
         except requests.exceptions.RequestException as error:
             log.exception('SongSync request failed')
             raise SyncError(f'Could not sync with {self.server_url}: {error}') from error
+        if raw:
+            return response.text
         try:
             return response.json()
         except ValueError as error:
@@ -202,6 +240,9 @@ class SyncClient(object):
         reply = self._request('GET', HEALTH_ENDPOINT)
         if not isinstance(reply, dict):
             return None, None
+        features = reply.get('features')
+        self.features = {feature for feature in features if isinstance(feature, str)} \
+            if isinstance(features, list) else set()
         server_id, revision = reply.get('server_id'), reply.get('revision')
         server_id = server_id if isinstance(server_id, str) and server_id else None
         revision = revision if isinstance(revision, int) and not isinstance(revision, bool) else None
@@ -227,13 +268,27 @@ class SyncClient(object):
         """
         more = True
         while more:
-            reply = self._request('GET', CHANGES_ENDPOINT, params={'since': since})
+            params = {'since': since}
+            if self.supports_deletions:
+                params['include_deleted'] = 1
+            reply = self._request('GET', CHANGES_ENDPOINT, params=params)
             if not isinstance(reply.get('songs'), list) or not isinstance(reply.get('cursor'), int):
                 raise SyncError(f'The server at {self.server_url} sent an invalid list of changes.')
             for song in reply['songs']:
                 yield song, song['revision']
             more = bool(reply.get('more')) and reply['cursor'] > since
             since = reply['cursor']
+
+    def list_songs(self):
+        """Every song on the server, deleted ones included, without lyrics."""
+        reply = self._request('GET', SONGS_ENDPOINT)
+        if not isinstance(reply, list):
+            raise SyncError(f'The server at {self.server_url} sent an invalid list of songs.')
+        return reply
+
+    def song_xml(self, song_uuid):
+        """The OpenLyrics XML the server stores for a song, deleted or not."""
+        return self._request('GET', f'{SONGS_ENDPOINT}/{song_uuid}', raw=True)
 
 
 class SyncEngine(object):
@@ -265,13 +320,22 @@ class SyncEngine(object):
             # later. Changes after it are fetched again too, and skipped as already applied.
             report.cursor = min(conflict.remote['revision'] for conflict in report.conflicts) - 1
         skip = {conflict.uuid for conflict in report.conflicts}
-        self._push([(song, links[song.id]) for song in self.songs_manager.get_all_objects(Song)
-                    if links[song.id].uuid not in skip and self._needs_push(song, links[song.id])], report)
+        pairs = [(song, links[song.id]) for song in self.songs_manager.get_all_objects(Song)
+                 if links[song.id].uuid not in skip and self._needs_push(song, links[song.id])]
+        if self.client.supports_deletions:
+            pairs += [(None, link) for link in self.link_manager.get_all_objects(SongLink)
+                      if link.song_id is None and not link.deleted and link.server_revision is not None and
+                      link.uuid not in skip]
+        self._push(pairs, report)
         return report
 
     def resolve(self, conflict, choice):
         """
         Apply the user's choice for a conflict, on this computer and on the server.
+
+        ``KEEP_MINE`` sends this computer's side (its version, or its deletion) over the server's; ``KEEP_THEIRS``
+        takes the server's side (its version, or its deletion) here; ``KEEP_BOTH`` (only when neither side is a
+        deletion) takes the server's version and keeps this computer's as a new song.
 
         :param conflict: A :class:`Conflict` from :attr:`SyncReport.conflicts`.
         :param choice: One of :class:`Choice`.
@@ -281,30 +345,114 @@ class SyncEngine(object):
         report = SyncReport()
         link = self.link_manager.get_object_filtered(SongLink, SongLink.uuid == conflict.uuid)
         song = self.songs_manager.get_object(Song, link.song_id) if link and link.song_id else None
-        if song is None:
+        if link is None or (song is None and not conflict.local_deleted):
             raise SyncError(f'"{conflict.title}" is no longer in the song library.')
         remote = conflict.remote
+        if choice == Choice.KEEP_BOTH and (conflict.local_deleted or conflict.remote_deleted):
+            raise ValueError('A deleted song cannot be kept twice')
         if choice == Choice.KEEP_MINE:
-            # Sending against the server's current revision replaces its version with ours.
+            # Sending against the server's current revision replaces its side with ours.
             link.server_revision = remote['revision']
             self.link_manager.save_object(link)
             self._push([(song, link)], report)
         elif choice in (Choice.KEEP_THEIRS, Choice.KEEP_BOTH):
             if choice == Choice.KEEP_BOTH:
                 self._keep_copy(conflict, report)
-            title = song.title
-            if self._import(remote['openlyrics'], song) is None:
-                raise SyncError(f'Could not import the server\'s version of "{title}".')
-            link.server_revision = remote['revision']
-            link.local_modified = song.last_modified
-            self.link_manager.save_object(link)
-            report.entries.append(LogEntry(Change.RECEIVED_UPDATE, remote.get('title') or title,
-                                           conflict.remote_computer, conflict.remote_modified))
+            if conflict.remote_deleted:
+                self._delete_here(song, link, remote, report)
+            elif conflict.local_deleted:
+                self._restore_here(remote, link, report)
+            else:
+                title = song.title
+                if self._import(remote['openlyrics'], song) is None:
+                    raise SyncError(f'Could not import the server\'s version of "{title}".')
+                link.server_revision = remote['revision']
+                link.local_modified = song.last_modified
+                link.title = song.title
+                self.link_manager.save_object(link)
+                report.entries.append(LogEntry(Change.RECEIVED_UPDATE, remote.get('title') or title,
+                                               conflict.remote_computer, conflict.remote_modified))
         else:
             raise ValueError(f'Unknown choice: {choice}')
         if report.count(Change.RETRY):
             raise SyncError(f'"{conflict.title}" changed on the server again. Sync again to compare the new version.')
         return report
+
+    def deleted_songs(self):
+        """
+        Songs deleted on the server that are not in this library, newest deletion first, for restoring.
+
+        :return: A list of the server's song dicts (``uuid``, ``title``, ``pushed_by``, ``received_at``, ...).
+        """
+        if not self.client.supports_deletions:
+            raise SyncError('This SongSync server does not keep deleted songs.')
+        here = {link.uuid for link in self.link_manager.get_all_objects(SongLink) if link.song_id is not None}
+        songs = [song for song in self.client.list_songs()
+                 if isinstance(song, dict) and song.get('deleted') and song.get('uuid') not in here]
+        return sorted(songs, key=lambda song: song.get('received_at') or '', reverse=True)
+
+    def restore(self, remote):
+        """
+        Bring back a song deleted on the server: import its last version here and send it again, so every
+        computer gets it back on its next sync.
+
+        :param remote: One of :meth:`deleted_songs`.
+        :return: A :class:`SyncReport`.
+        :raises SyncError: When it cannot be imported, or the server's copy changed meanwhile.
+        """
+        report = SyncReport()
+        link = self.link_manager.get_object_filtered(SongLink, SongLink.uuid == remote['uuid'])
+        if link is None:
+            link = SongLink(uuid=remote['uuid'], deleted=True)
+        before = (link.song_id, link.song_created, link.title, link.deleted, link.server_revision,
+                  link.local_modified)
+        song = self._import(self.client.song_xml(remote['uuid']))
+        if song is None:
+            raise SyncError(f'Could not import "{remote.get("title", "")}" from the server.')
+        link.song_id, link.song_created, link.title = song.id, song.create_date, song.title
+        link.deleted = False
+        link.server_revision = remote['revision']
+        self.link_manager.save_object(link)
+        self._push([(song, link)], report)
+        if report.count(Change.RETRY):
+            # Undo: the song stays deleted here, as it was.
+            self.songs_manager.delete_object(Song, song.id)
+            (link.song_id, link.song_created, link.title, link.deleted, link.server_revision,
+             link.local_modified) = before
+            self.link_manager.save_object(link)
+            raise SyncError(f'"{song.title}" changed on the server meanwhile. Sync, then try again.')
+        for entry in report.entries:
+            if entry.kind in Change.SENT:
+                entry.kind = Change.SENT_RESTORE
+        return report
+
+    def _delete_here(self, song, link, remote, report):
+        """Delete a song here because it was deleted on the server."""
+        title = song.title
+        if 'songs_manager' in Registry().service_list and Registry().get('songs_manager') is self.songs_manager:
+            # As OpenLP's own Delete: also removes the song's audio files and tells the library.
+            delete_song(song.id)
+        else:
+            self.songs_manager.delete_object(Song, song.id)
+        link.song_id = None
+        link.deleted = True
+        link.server_revision = remote['revision']
+        self.link_manager.save_object(link)
+        report.entries.append(LogEntry(Change.RECEIVED_DELETE, title, remote.get('pushed_by') or '',
+                                       parse_timestamp(remote.get('last_modified'))))
+
+    def _restore_here(self, remote, link, report, kind=Change.RECEIVED_RESTORE):
+        """Import the server's version of a song deleted here, as a new song linked to the same UUID."""
+        song = self._import(remote['openlyrics'])
+        if song is None:
+            raise SyncError(f'Could not import the server\'s version of "{remote.get("title", "")}".')
+        link.song_id, link.song_created, link.title = song.id, song.create_date, song.title
+        link.deleted = False
+        link.server_revision = remote['revision']
+        link.local_modified = song.last_modified
+        self.link_manager.save_object(link)
+        report.entries.append(LogEntry(kind, song.title, remote.get('pushed_by') or '',
+                                       parse_timestamp(remote.get('last_modified'))))
 
     def _keep_copy(self, conflict, report):
         """Save this computer's version of a conflicting song as a new song, named after this computer, and send it."""
@@ -313,7 +461,7 @@ class SyncEngine(object):
             raise SyncError(f'Could not keep a copy of "{conflict.title}".')
         copy.title = copy_title(conflict.title, self.client.instance, conflict.remote.get('title', ''))
         self.songs_manager.save_object(copy)
-        link = SongLink(song_id=copy.id, song_created=copy.create_date, uuid=str(uuid.uuid4()))
+        link = SongLink(song_id=copy.id, song_created=copy.create_date, uuid=str(uuid.uuid4()), title=copy.title)
         self.link_manager.save_object(link)
         self._push([(copy, link)], report)
 
@@ -337,13 +485,16 @@ class SyncEngine(object):
             song = songs.get(link.song_id)
             if song is not None and song.create_date == link.song_created:
                 links[song.id] = link
+                if link.title != song.title:
+                    link.title = song.title
+                    changed.append(link)
             else:
                 # Deleted here, or its id now belongs to a different song.
                 link.song_id = None
                 changed.append(link)
         if changed:
             self.link_manager.save_objects(changed)
-        new_links = [SongLink(song_id=song.id, song_created=song.create_date, uuid=str(uuid.uuid4()))
+        new_links = [SongLink(song_id=song.id, song_created=song.create_date, uuid=str(uuid.uuid4()), title=song.title)
                      for song in songs.values() if song.id not in links]
         if new_links:
             self.link_manager.save_objects(new_links)
@@ -354,28 +505,39 @@ class SyncEngine(object):
         title = remote.get('title', '')
         computer = remote.get('pushed_by') or ''
         edited = parse_timestamp(remote.get('last_modified'))
+        deleted = remote.get('deleted') is True
         link = by_uuid.get(remote['uuid'])
         if link is None:
+            if deleted:
+                # Deleted before this computer ever had it.
+                return
             song = self._import(remote['openlyrics'])
             if song is None:
                 report.entries.append(LogEntry(Change.FAILED, title, computer, edited))
                 return
             link = SongLink(song_id=song.id, song_created=song.create_date, uuid=remote['uuid'],
-                            server_revision=remote['revision'], local_modified=song.last_modified)
+                            server_revision=remote['revision'], local_modified=song.last_modified, title=song.title)
             self.link_manager.save_object(link)
             links[song.id] = link
             by_uuid[link.uuid] = link
             report.entries.append(LogEntry(Change.RECEIVED_NEW, title, computer, edited))
             return
-        if link.server_revision == remote['revision'] or link.song_id is None:
-            # Already in step (usually our own earlier push coming back), or deleted on this install.
+        if link.server_revision == remote['revision']:
+            # Already in step (usually our own earlier push coming back).
+            return
+        if link.song_id is None:
+            self._apply_to_deleted(remote, link, links, report)
             return
         song = self.songs_manager.get_object(Song, link.song_id)
         if link.server_revision is not None and song.last_modified != link.local_modified:
-            # Edited here and on another computer: the user decides.
+            # Changed here and on another computer: the user decides.
             report.conflicts.append(Conflict(link.uuid, song.title, self.openlyrics.song_to_xml(song),
                                              song.last_modified, remote))
             report.entries.append(LogEntry(Change.CONFLICT, song.title, computer, edited))
+            return
+        if deleted:
+            self._delete_here(song, link, remote, report)
+            del links[song.id]
             return
         song = self._import(remote['openlyrics'], song)
         if song is None:
@@ -384,7 +546,35 @@ class SyncEngine(object):
         report.entries.append(LogEntry(Change.RECEIVED_UPDATE, title, computer, edited))
         link.server_revision = remote['revision']
         link.local_modified = song.last_modified
+        link.title = song.title
         self.link_manager.save_object(link)
+
+    def _apply_to_deleted(self, remote, link, links, report):
+        """A server change to a song deleted on this computer."""
+        if not self.client.supports_deletions:
+            # The server cannot learn of the deletion: keep the song deleted here only, as before deletions synced.
+            return
+        if remote.get('deleted') is True:
+            link.deleted = True
+            link.server_revision = remote['revision']
+            self.link_manager.save_object(link)
+            return
+        if not link.deleted and link.server_revision is not None:
+            # Deleted here (not sent yet) and changed on another computer: the user decides.
+            report.conflicts.append(Conflict(link.uuid, link.title or remote.get('title', ''), None, None, remote,
+                                             local_deleted=True))
+            report.entries.append(LogEntry(Change.CONFLICT, link.title or remote.get('title', ''),
+                                           remote.get('pushed_by') or '',
+                                           parse_timestamp(remote.get('last_modified'))))
+            return
+        # The server had our deletion, and another computer has since restored or changed the song.
+        try:
+            self._restore_here(remote, link, report)
+        except SyncError:
+            report.entries.append(LogEntry(Change.FAILED, remote.get('title', ''), remote.get('pushed_by') or '',
+                                           parse_timestamp(remote.get('last_modified'))))
+            return
+        links[link.song_id] = link
 
     def _import(self, xml, song=None):
         """Create a song from OpenLyrics XML, or replace ``song``'s content with it."""
@@ -410,23 +600,37 @@ class SyncEngine(object):
         return imported
 
     def _push(self, pairs, report):
-        """Send ``(song, link)`` pairs to the server and log the outcome of each."""
+        """
+        Send ``(song, link)`` pairs to the server and log the outcome of each. A pair whose song is None sends the
+        link's song as deleted.
+        """
         if not pairs:
             return
         by_uuid = {link.uuid: (song, link) for song, link in pairs}
-        reply = self.client.push([song_to_payload(song, self.openlyrics, link) for song, link in pairs])
+        reply = self.client.push([deletion_payload(link) if song is None else
+                                  song_to_payload(song, self.openlyrics, link) for song, link in pairs])
         for result in reply.get('results', []):
             song, link = by_uuid.get(result.get('uuid'), (None, None))
             if link is None:
                 continue
+            if song is None and not link.title and isinstance(result.get('title'), str):
+                # A song deleted before its title was recorded: the server knows it.
+                link.title = result['title']
+            title = link.title if song is None else song.title
+            edited = datetime.now().replace(microsecond=0) if song is None else song.last_modified
             status = result.get('status')
             if status == 'conflict':
                 # The server changed since we pulled; the next sync fetches that version and finds the conflict.
-                report.entries.append(LogEntry(Change.RETRY, song.title, self.client.instance, song.last_modified))
+                report.entries.append(LogEntry(Change.RETRY, title, self.client.instance, edited))
                 continue
-            link.server_revision = result['revision']
-            link.local_modified = song.last_modified
+            link.server_revision = result.get('revision')
+            if song is None:
+                link.deleted = True
+            else:
+                link.local_modified = song.last_modified
+                link.title = song.title
             self.link_manager.save_object(link)
             if status in ('created', 'updated'):
-                kind = Change.SENT_NEW if status == 'created' else Change.SENT_UPDATE
-                report.entries.append(LogEntry(kind, song.title, self.client.instance, song.last_modified))
+                kind = Change.SENT_DELETE if song is None else \
+                    Change.SENT_NEW if status == 'created' else Change.SENT_UPDATE
+                report.entries.append(LogEntry(kind, title, self.client.instance, edited))

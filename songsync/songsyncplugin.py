@@ -41,12 +41,13 @@ from openlp.core.ui.icons import UiIcons
 from .lib.db import SongLink, init_schema
 from .lib.conflictdialog import ConflictDialog
 from .lib.reportdialog import SyncReportDialog
+from .lib.restoredialog import RestoreDialog
 from .lib.settingstab import SongSyncTab
 from .lib.sync import SyncClient, SyncEngine, SyncError
 
 log = logging.getLogger(__name__)
 
-__version__ = '0.3.0'
+__version__ = '0.4.0'
 
 # Settings.value() raises KeyError for unknown keys, and State calls set_status() (which reads
 # 'songsync/status') while the plugin is being constructed, so the defaults must exist before then.
@@ -113,14 +114,22 @@ class SongSyncPlugin(Plugin):
             statustip=translate('SongSyncPlugin', 'Send the song library to the SongSync server.'),
             visible=False, triggers=self.on_sync_songs)
         self.tools_menu.addAction(self.sync_songs_action)
+        self.restore_songs_action = create_action(
+            tools_menu, 'songSyncRestoreAction',
+            text=translate('SongSyncPlugin', '&Restore Deleted Songs...'),
+            statustip=translate('SongSyncPlugin', 'Bring back songs deleted on any computer.'),
+            visible=False, triggers=self.on_restore_songs)
+        self.tools_menu.addAction(self.restore_songs_action)
 
     def initialise(self):
         super(SongSyncPlugin, self).initialise()
         self.sync_songs_action.setVisible(True)
+        self.restore_songs_action.setVisible(True)
 
     def finalise(self):
         super(SongSyncPlugin, self).finalise()
         self.sync_songs_action.setVisible(False)
+        self.restore_songs_action.setVisible(False)
 
     def sync_songs(self):
         """
@@ -129,12 +138,9 @@ class SongSyncPlugin(Plugin):
         :return: A :class:`~.lib.sync.SyncReport`.
         :raises SyncError: When the sync fails.
         """
-        songs_manager = Registry().get('songs_manager')
-        if songs_manager is None:
-            raise SyncError(translate('SongSyncPlugin', 'The Songs plugin must be active to sync songs.'))
+        songs_manager = self._songs_manager()
         server_url = self.settings.value('songsync/server url').strip().rstrip('/')
-        client = SyncClient(server_url, self.settings.value('songsync/api token'), self.version,
-                            instance_name(self.settings))
+        client = self._client(server_url)
         server_id, server_revision = client.server_info()
         known_id = self.settings.value('songsync/server id')
         cursor = self.settings.value('songsync/cursor')
@@ -164,6 +170,36 @@ class SongSyncPlugin(Plugin):
         self.settings.setValue('songsync/server id', server_id or '')
         self.settings.setValue('songsync/last sync', datetime.now().isoformat(timespec='seconds'))
         return report
+
+    def _songs_manager(self):
+        songs_manager = Registry().get('songs_manager')
+        if songs_manager is None:
+            raise SyncError(translate('SongSyncPlugin', 'The Songs plugin must be active to sync songs.'))
+        return songs_manager
+
+    def _client(self, server_url=None):
+        server_url = server_url or self.settings.value('songsync/server url').strip().rstrip('/')
+        return SyncClient(server_url, self.settings.value('songsync/api token'), self.version,
+                          instance_name(self.settings))
+
+    def on_restore_songs(self):
+        """
+        Show the songs deleted on the server and restore the ones the user picks.
+        """
+        try:
+            client = self._client()
+            client.server_info()
+            engine = SyncEngine(self._songs_manager(), self.manager, client)
+            songs = engine.deleted_songs()
+        except SyncError as error:
+            critical_error_message_box(translate('SongSyncPlugin', 'Restore Deleted Songs'), str(error))
+            return
+        dialog = RestoreDialog(self.main_window, songs, engine.restore)
+        try:
+            dialog.exec()
+        finally:
+            if dialog.restored:
+                Registry().execute('songs_load_list')
 
     def on_sync_songs(self):
         """

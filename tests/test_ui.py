@@ -28,6 +28,7 @@ import pytest
 
 from songsync.lib.conflictdialog import ConflictDialog, render_rows
 from songsync.lib.reportdialog import SyncReportDialog, format_time
+from songsync.lib.restoredialog import RestoreDialog
 from songsync.lib.songdiff import ADDED, CHANGED, REMOVED, SAME, compare_songs, parse_song, verse_label
 from songsync.lib.sync import Change, Choice, Conflict, LogEntry, SyncError, SyncReport
 
@@ -309,3 +310,130 @@ def test_sync_songs_menu_reports_errors(MockedDBManager, settings, state):
 
     assert mocked_box.call_args.args[1] == 'offline'
     MockedReport.assert_not_called()
+
+
+# Deletions
+
+def test_report_describes_deletions(settings):
+    """Deletions and restores have their own wording and land in the Received and Sent tabs"""
+    report = SyncReport(entries=[LogEntry(Change.RECEIVED_DELETE, 'Old Hymn', 'Home'),
+                                 LogEntry(Change.SENT_DELETE, 'Gone', 'Church'),
+                                 LogEntry(Change.RECEIVED_RESTORE, 'Back', 'Office')])
+    dialog = SyncReportDialog(None, report, 'http://s', 'Church', datetime.now())
+
+    dialog.tab_bar.setCurrentIndex(1)
+    whats = [dialog.log_tree.topLevelItem(index).text(2) for index in range(dialog.log_tree.topLevelItemCount())]
+    assert whats == ['Deleted there, removed here', 'Restored there, back here']
+    dialog.tab_bar.setCurrentIndex(2)
+    assert dialog.log_tree.topLevelItem(0).text(2) == 'Deleted here, sent'
+
+
+def test_conflict_dialog_deleted_there(settings):
+    """A song deleted on the other computer offers keeping it or deleting it, not both"""
+    conflict = make_conflict('A')
+    conflict.remote['deleted'] = True
+    dialog = ConflictDialog(None, [conflict], MagicMock(), 'Church')
+
+    assert 'deleted on Home' in dialog.info_label.text()
+    assert 'deleted' in dialog.right_label.text()
+    assert (dialog.mine_radio.text(), dialog.theirs_radio.text()) == ('Keep it (Church\u2019s version)',
+                                                                      'Delete it here too')
+    assert dialog.both_radio.isHidden()
+    assert 'Line one' in dialog.diff_browser.toPlainText()
+
+
+def test_conflict_dialog_deleted_here(settings):
+    """A song deleted here offers keeping it deleted or bringing back the other version"""
+    conflict = make_conflict('A')
+    conflict.local_deleted, conflict.local_xml = True, None
+    dialog = ConflictDialog(None, [conflict], MagicMock(), 'Church')
+
+    assert 'deleted on this computer but changed on Home' in dialog.info_label.text()
+    assert (dialog.mine_radio.text(), dialog.theirs_radio.text()) == ('Keep it deleted',
+                                                                      'Bring back Home\u2019s version')
+    assert dialog.both_radio.isHidden()
+    assert 'A!' in dialog.diff_browser.toPlainText()
+
+
+def test_compare_with_deleted_side():
+    """With one side deleted, the other is shown whole without 'only on' labels"""
+    rows = compare_songs(None, song_xml(verses=[('v1', 'A<br/>B')]))
+
+    assert [row.left for row in rows if row.kind == 'section'] == ['Title', 'Verse 1', 'Authors']
+    assert lines(rows)[1:3] == [('', 'A', ADDED), ('', 'B', ADDED)]
+
+
+# Restore dialog
+
+def deleted_song(title, who='Home'):
+    return {'uuid': title, 'title': title, 'pushed_by': who, 'received_at': '2026-12-19T19:30:00+00:00',
+            'revision': 3, 'deleted': True}
+
+
+def test_restore_dialog_lists_and_restores(settings):
+    """Selected songs are restored and leave the list; Restore needs a selection"""
+    restore = MagicMock()
+    songs = [deleted_song('Old Hymn'), deleted_song('Gone', 'Office')]
+    dialog = RestoreDialog(None, songs, restore)
+
+    assert dialog.song_tree.topLevelItemCount() == 2
+    assert dialog.song_tree.topLevelItem(1).text(1) == 'Office'
+    assert not dialog.restore_button.isEnabled()
+    dialog.song_tree.topLevelItem(0).setSelected(True)
+    dialog.restore_button.click()
+
+    restore.assert_called_once_with(songs[0])
+    assert [song['title'] for song in dialog.restored] == ['Old Hymn']
+    assert dialog.song_tree.topLevelItem(0).text(0) == 'Gone'
+
+
+def test_restore_dialog_reports_errors(settings):
+    """A song that cannot be restored stays in the list and the error is shown"""
+    dialog = RestoreDialog(None, [deleted_song('Old Hymn')], MagicMock(side_effect=SyncError('changed meanwhile')))
+    dialog.song_tree.topLevelItem(0).setSelected(True)
+
+    with patch('songsync.lib.restoredialog.critical_error_message_box') as mocked_box:
+        dialog.restore_button.click()
+
+    assert mocked_box.call_args.args[1] == 'changed meanwhile'
+    assert dialog.restored == [] and len(dialog.songs) == 1
+
+
+def test_restore_dialog_empty(settings):
+    dialog = RestoreDialog(None, [], MagicMock())
+
+    assert dialog.song_tree.topLevelItem(0).text(0) == 'No deleted songs.'
+    assert not dialog.restore_button.isEnabled()
+
+
+@patch('songsync.songsyncplugin.DBManager')
+def test_restore_menu(MockedDBManager, settings, state):
+    """Tools > Restore Deleted Songs lists the server's deleted songs and refreshes the library after restoring"""
+    from songsync.songsyncplugin import SongSyncPlugin
+    plugin = SongSyncPlugin()
+    with patch('songsync.songsyncplugin.SyncClient'), \
+            patch('songsync.songsyncplugin.SyncEngine') as MockedEngine, \
+            patch('songsync.songsyncplugin.RestoreDialog') as MockedDialog, \
+            patch('songsync.songsyncplugin.Registry') as MockedRegistry:
+        MockedEngine.return_value.deleted_songs.return_value = [deleted_song('Old Hymn')]
+        MockedDialog.return_value.restored = [deleted_song('Old Hymn')]
+        plugin.on_restore_songs()
+
+    assert MockedDialog.call_args.args[1:] == ([deleted_song('Old Hymn')], MockedEngine.return_value.restore)
+    MockedRegistry.return_value.execute.assert_called_once_with('songs_load_list')
+
+
+@patch('songsync.songsyncplugin.DBManager')
+def test_restore_menu_without_server_support(MockedDBManager, settings, state):
+    from songsync.songsyncplugin import SongSyncPlugin
+    plugin = SongSyncPlugin()
+    with patch('songsync.songsyncplugin.SyncClient'), \
+            patch('songsync.songsyncplugin.SyncEngine') as MockedEngine, \
+            patch('songsync.songsyncplugin.Registry'), \
+            patch('songsync.songsyncplugin.RestoreDialog') as MockedDialog, \
+            patch('songsync.songsyncplugin.critical_error_message_box') as mocked_box:
+        MockedEngine.return_value.deleted_songs.side_effect = SyncError('does not keep deleted songs')
+        plugin.on_restore_songs()
+
+    assert 'does not keep' in mocked_box.call_args.args[1]
+    MockedDialog.assert_not_called()

@@ -56,6 +56,9 @@ DELETIONS = 'deletions'
 REQUEST_TIMEOUT = 30
 # For the checks when OpenLP starts and closes, which must not keep OpenLP waiting when the server is out of reach.
 CHECK_TIMEOUT = 5
+# What SyncClient.check_status() finds.
+SERVER_ONLINE = 'online'
+SERVER_TOKEN_REJECTED = 'token rejected'
 
 
 class SyncError(Exception):
@@ -265,6 +268,25 @@ class SyncClient(object):
         server_id = server_id if isinstance(server_id, str) and server_id else None
         revision = revision if isinstance(revision, int) and not isinstance(revision, bool) else None
         return server_id, revision
+
+    def check_status(self):
+        """
+        Find out whether the server is up and accepts this computer's API token, for the status in Settings.
+
+        ``/health`` needs no token, so the token is tried on a request for changes the server has none of yet.
+
+        :return: ``SERVER_ONLINE`` or ``SERVER_TOKEN_REJECTED``.
+        :raises SyncError: When the server is out of reach or does not reply as a SongSync server.
+        """
+        _server_id, revision = self.server_info()
+        try:
+            self._request('GET', CHANGES_ENDPOINT, params={'since': revision or 0, 'limit': 1})
+        except SyncError as error:
+            response = getattr(error.__cause__, 'response', None)
+            if response is not None and response.status_code in (401, 403):
+                return SERVER_TOKEN_REJECTED
+            raise
+        return SERVER_ONLINE
 
     def push(self, songs):
         """

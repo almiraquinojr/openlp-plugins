@@ -21,12 +21,14 @@
 """
 Tests for the SongSync community plugin.
 """
+import json as json_module
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
+from PyQt5 import QtTest
 
 from openlp.core.common.registry import Registry
 from openlp.core.db.manager import DBManager
@@ -35,10 +37,11 @@ from openlp.plugins.songs.lib.db import Song, init_schema as init_songs_schema
 from openlp.plugins.songs.lib.openlyricsxml import OpenLyrics
 
 from songsync.lib.db import SongLink, init_schema as init_links_schema
-from songsync.lib.sync import (CHANGES_ENDPOINT, CHECK_TIMEOUT, HEALTH_ENDPOINT, REQUEST_TIMEOUT, SYNC_ENDPOINT,
-                               Change, Choice, Pending, SyncClient, SyncEngine, SyncError, copy_title,
-                               song_to_payload)
-from songsync.lib.settingstab import SongSyncTab
+from songsync.lib.sync import (CHANGES_ENDPOINT, CHECK_TIMEOUT, HEALTH_ENDPOINT, REQUEST_TIMEOUT, SERVER_ONLINE,
+                               SERVER_TOKEN_REJECTED, SYNC_ENDPOINT, Change, Choice, Pending, SyncClient, SyncEngine,
+                               SyncError, copy_title, song_to_payload)
+from songsync.lib.settingstab import (STATUS_CHECKING, STATUS_ICONS, STATUS_NOT_SET, STATUS_OFFLINE, STATUS_ONLINE,
+                                      STATUS_TOKEN_REJECTED, SongSyncTab)
 from songsync.songsyncplugin import PendingChanges, SongSyncPlugin, instance_name
 
 OPENLYRICS_PATH = Path(__file__).parent / 'resources' / 'openlyrics'
@@ -330,6 +333,82 @@ def test_settings_tab_saves_automatic_checks(settings, state):
     assert settings.value('songsync/check on close') is True
 
 
+def _wait_until(condition, timeout_ms=5000):
+    """Process Qt events until ``condition()`` holds, so signals from other threads are delivered."""
+    for _ in range(timeout_ms // 10):
+        if condition():
+            return
+        QtTest.QTest.qWait(10)
+    raise AssertionError('timed out')
+
+
+@pytest.mark.parametrize('result, expected, details', [
+    (SERVER_ONLINE, STATUS_ONLINE, ''),
+    (SERVER_TOKEN_REJECTED, STATUS_TOKEN_REJECTED, ''),
+    (SyncError('<refused>'), STATUS_OFFLINE, '<p>&lt;refused&gt;</p>')])
+def test_settings_tab_shows_server_status(settings, state, result, expected, details):
+    """Showing the tab checks the server in the form, unsaved, with the short timeout, and shows what it found"""
+    tab = SongSyncTab(None, 'SongSync')
+    tab.load()
+    tab.server_url_edit.setText('https://songs.example.org')
+    tab.api_token_edit.setText('secret')
+    with patch('songsync.lib.settingstab.SyncClient') as MockedClient:
+        MockedClient.return_value.check_status.side_effect = [result]
+        tab.tab_visible()
+        assert tab.status == STATUS_CHECKING and not tab.check_button.isEnabled()
+        _wait_until(lambda: tab.status != STATUS_CHECKING)
+
+    assert tab.status == expected
+    assert tab.status_text.toolTip() == details
+    assert tab.check_button.isEnabled()
+    assert MockedClient.call_args.args[:2] == ('https://songs.example.org', 'secret')
+    assert MockedClient.call_args.kwargs['timeout'] == CHECK_TIMEOUT
+
+
+@pytest.mark.parametrize('status', STATUS_ICONS)
+def test_settings_tab_status_icons_exist(settings, state, status):
+    """Every status has an icon qtawesome can draw and a text"""
+    tab = SongSyncTab(None, 'SongSync')
+    tab.show_status(status)
+
+    assert not tab.status_icon.pixmap().isNull()
+    assert tab.status_text.text()
+
+
+def test_settings_tab_status_without_server_url(settings, state):
+    """With no server URL nothing is checked"""
+    tab = SongSyncTab(None, 'SongSync')
+    tab.load()
+    with patch('songsync.lib.settingstab.SyncClient') as MockedClient:
+        tab.tab_visible()
+
+    assert tab.status == STATUS_NOT_SET
+    MockedClient.assert_not_called()
+
+
+def test_settings_tab_status_shows_only_latest_check(settings, state):
+    """An answer to an older check, such as one for a URL since edited, is ignored"""
+    tab = SongSyncTab(None, 'SongSync')
+    tab.server_url_edit.setText('https://songs.example.org')
+    with patch('songsync.lib.settingstab.threading.Thread'):
+        tab.check_server()
+        tab.check_server()
+    tab.on_status_checked(1, STATUS_OFFLINE, 'old')
+    assert tab.status == STATUS_CHECKING
+
+    tab.on_status_checked(2, STATUS_ONLINE, '')
+    assert tab.status == STATUS_ONLINE
+
+
+def test_settings_tab_rechecks_after_edits(settings, state):
+    """Editing the URL or token checks again once typing stops"""
+    tab = SongSyncTab(None, 'SongSync')
+    tab.server_url_edit.textEdited.emit('https://songs.example.org')
+    assert tab.check_timer.isActive()
+    tab.api_token_edit.textEdited.emit('secret')
+    assert tab.check_timer.isActive()
+
+
 # Pending changes, as the plugin finds them
 
 def _pending(settings, server_id='id-1', server_revision=9, cursor_server='https://songs.example.org', **kwargs):
@@ -457,6 +536,48 @@ def test_server_info(reply, expected):
 
     assert result == expected
     assert mocked_request.call_args.args == ('GET', 'https://songs.example.org' + HEALTH_ENDPOINT)
+
+
+def _http_reply(status_code, json=None):
+    response = requests.Response()
+    response.status_code = status_code
+    response._content = b'{}' if json is None else json_module.dumps(json).encode()
+    return response
+
+
+def test_check_status_online():
+    """The server is online when /health answers and the token is accepted on a request for changes"""
+    with patch('songsync.lib.sync.requests.request') as mocked_request:
+        mocked_request.side_effect = [_http_reply(200, {'status': 'ok', 'revision': 7}),
+                                      _http_reply(200, {'songs': [], 'cursor': 7, 'more': False})]
+
+        assert SyncClient('https://songs.example.org', 'secret', '0.2.0').check_status() == SERVER_ONLINE
+
+    health, changes = mocked_request.call_args_list
+    assert health.args == ('GET', 'https://songs.example.org' + HEALTH_ENDPOINT)
+    assert changes.args == ('GET', 'https://songs.example.org' + CHANGES_ENDPOINT)
+    assert changes.kwargs['params'] == {'since': 7, 'limit': 1}
+    assert changes.kwargs['headers']['Authorization'] == 'Bearer secret'
+
+
+@pytest.mark.parametrize('status_code', [401, 403])
+def test_check_status_token_rejected(status_code):
+    """A server that is up but refuses the token says so"""
+    with patch('songsync.lib.sync.requests.request') as mocked_request:
+        mocked_request.side_effect = [_http_reply(200, {'status': 'ok'}), _http_reply(status_code)]
+
+        assert SyncClient('https://songs.example.org', 'wrong', '0.2.0').check_status() == SERVER_TOKEN_REJECTED
+
+
+@pytest.mark.parametrize('replies', [[requests.exceptions.ConnectionError('refused')],
+                                     [_http_reply(500)],
+                                     [_http_reply(200, {'status': 'ok'}), _http_reply(500)]])
+def test_check_status_unreachable(replies):
+    """A server out of reach, or failing, is a SyncError"""
+    with patch('songsync.lib.sync.requests.request') as mocked_request:
+        mocked_request.side_effect = replies
+        with pytest.raises(SyncError):
+            SyncClient('https://songs.example.org', '', '0.2.0').check_status()
 
 
 def test_changes_rejects_bad_reply():

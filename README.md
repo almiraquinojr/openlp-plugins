@@ -14,7 +14,10 @@ It installs next to an official OpenLP build: you copy a folder, nothing in Open
 
 - OpenLP **3.1.0 or later** (tested against 3.1.7). Earlier versions have no community plugin loader.
 - The Songs plugin enabled.
-- Uses only packages bundled with OpenLP (PyQt5, requests, SQLAlchemy, lxml) – nothing to `pip install`.
+- Uses only packages bundled with OpenLP (PyQt5, requests, SQLAlchemy, lxml, qtawesome) – nothing to
+  `pip install`.
+- A SongSync server: the [test server](server/README.md) in this repository, or any server that implements the
+  [protocol](#server-protocol-v1) below.
 
 ## Install
 
@@ -39,14 +42,46 @@ OpenLP looks for community plugins in `<OS data folder>/contrib/plugins/<name>/<
 
    You should end up with `...\contrib\plugins\songsync\songsyncplugin.py`.
 3. Start OpenLP, open *Settings > Manage Plugins*, select **SongSync** and set it to *Active*.
-4. In *Settings > Configure OpenLP > SongSync*, enter a name for this computer (such as Church, Home or
-   Office; left empty, the computer's host name is used), the server URL and the API token.
+4. In *Settings > Configure OpenLP > SongSync*, enter a name for this computer, the server URL and the API
+   token (see [Settings](#settings)). Wait for *Status* to show a green *Connected*.
 5. Run *Tools > Sync Songs*.
+
+## Update
+
+Close OpenLP and copy the `songsync` folder again, over the old one (step 2 above). Settings, the song UUIDs and
+the sync position are kept, so the next sync carries on where the last one stopped.
 
 ## Uninstall
 
 Close OpenLP and delete the `contrib\plugins\songsync` folder. Its settings (`songsync/*`) stay in
-OpenLP's configuration but are ignored.
+OpenLP's configuration but are ignored. The plugin's own database (`<data folder>/songsync/`, which holds each
+song's UUID) stays too; delete that folder as well to remove everything, but only if this computer will not sync
+again: without it every song here gets a new UUID, and the next sync sends them all as new songs, duplicating
+them on the server and the other computers.
+
+## Settings
+
+*Settings > Configure OpenLP > SongSync*:
+
+| Setting | What it does |
+|---------|--------------|
+| **This computer** | The name the server and other computers show next to the songs this computer sends, such as Church, Home or Office. Left empty, the computer's host name is used. |
+| **Server URL** | The SongSync server, such as `https://songs.example.org`. |
+| **API token** | Sent with every request except `/health`, as `Authorization: Bearer <token>`. |
+| **Status** | Whether the server is up and accepts the token, for the URL and token as typed (before they are saved). |
+| **Last sync** | When this computer last synced. |
+| **When OpenLP starts / closes** | The [checks when OpenLP starts and closes](#how-syncing-works). Both are on by default. |
+
+*Status* is checked when the tab opens, about a second after you stop typing in the URL or token, and when you
+press *Check*. The check runs in the background, so the settings stay usable while a server out of reach times
+out (after 5 seconds). Hover over the status to see the error.
+
+| Status | Meaning |
+|--------|---------|
+| 🟢 Connected | The server answers and accepts the API token. |
+| 🟠 Server is up, API token rejected | The server answers `/health`, but refuses the token (HTTP 401 or 403). Check the token. |
+| 🔴 Server not reachable | No answer, or not a SongSync server (for example `/health` is missing). Check the URL and that the server is running. |
+| ⚪ No server URL set / Checking… | Nothing to check yet, or a check is under way. |
 
 ## How syncing works
 
@@ -56,8 +91,11 @@ OpenLP's configuration but are ignored.
    songs already here are updated in place.
 2. **Push.** Send the songs that are new here or edited since the last sync.
 
-The result window lists every song received or sent, with the computer that changed it, filtered by the
-*All*, *Received*, *Sent* and *Conflicts* tabs. *Copy Log* copies the list as text.
+The result window lists every song received, sent, deleted or restored, with the computer that changed it and
+when, filtered by the *All*, *Received*, *Sent* and *Conflicts* tabs. *Copy Log* copies the list as text.
+Besides conflicts it can show *Changed elsewhere meanwhile: next sync* (another computer pushed the song while
+this sync ran, so this computer's change was not sent; the next sync fetches the other version and, if both
+changed, shows the conflict) and *Could not import* (the server's OpenLyrics XML could not be read).
 
 - **Identity.** Each song gets a UUID, stored in the plugin's own database
   (`<data folder>/songsync/songsync.sqlite`). OpenLP's song database is not altered. Songs with the same local
@@ -66,7 +104,7 @@ The result window lists every song received or sent, with the computer that chan
   alone and does not send it. *Resolve Conflicts…* shows both versions side by side (changed lines in red and
   green, unchanged verses folded) and lets you keep this computer's version, the other computer's, or both as
   two separate songs (this computer's copy is named "Title (this computer's name)", unless the title already
-  ends that way). Each choice is applied on
+  ends that way; " (copy)" is added if that still matches the other version's title). Each choice is applied on
   the server straight away. *Decide Later* leaves the song as it is; the next sync shows the conflict again.
 - **Deleting.** A song deleted here is deleted on the server, and on the other computers at their next sync
   (logged as "Deleted there, removed here"). If another computer edited the song meanwhile, it is a conflict:
@@ -88,17 +126,22 @@ The result window lists every song received or sent, with the computer that chan
 
 ## Server protocol (v1)
 
-All requests send `Authorization: Bearer <token>`.
+Every request except `/health` sends `Authorization: Bearer <token>`. A server that refuses the token must
+answer HTTP 401 or 403, which the settings *Status* reports as a rejected token. Any other 4xx or 5xx reply
+counts as a failure, and the plugin shows its error. All replies are JSON except `GET /api/songs/<uuid>`.
 
 **Server ID:** `GET <server>/health` (no token needed) returns
 `{"status": "ok", "protocol": 1, "server_id": "…", "revision": 7, "features": ["deletions"]}`.
 The ID must stay the same for as long as the server keeps its data, and change when the data is reset.
 `revision` is the latest stored revision; a client whose cursor is past it knows the server lost data. Both are
-optional: without them a server is recognised by its URL only.
+optional: without them a server is recognised by its URL only. `features` lists optional parts of the protocol;
+the only one so far is `deletions`.
 
 **Pull:** `GET <server>/api/songs/changes?since=<cursor>&include_deleted=1` returns songs with a revision above
 `since`, oldest first. Repeat with the returned `cursor` while `more` is true. Deleted songs are only included
-with `include_deleted=1`, marked `"deleted": true`.
+with `include_deleted=1`, marked `"deleted": true`. An optional `limit` caps the songs per page (the test server:
+200 by default, at most 1000). The settings *Status* checks the token with `?since=<latest revision>&limit=1`,
+which returns no songs.
 
 ```json
 {"songs": [{"uuid": "…", "title": "…", "last_modified": "2026-12-01T09:30:00", "openlyrics": "<song …>",
@@ -126,8 +169,11 @@ Every stored change gets a new, increasing revision number.
 ## Notes
 
 - The API token is stored in plain text in OpenLP's settings (registry on Windows, ini file elsewhere).
+- Use an `https://` server URL for anything beyond a local test: over `http://` the token and the songs travel
+  unencrypted. The test server speaks plain HTTP only; put it behind a TLS reverse proxy to use it over the
+  internet.
 - The sync runs on the UI thread, so OpenLP pauses while it runs (each request times out after 30 s; the checks when
-  OpenLP starts and closes after 5 s).
+  OpenLP starts and closes after 5 s). The settings *Status* check runs in the background.
 - The plugin uses `qtawesome` for its icons, which OpenLP bundles.
 - The plugin uses relative imports and must stay a self-contained folder.
 - To test against a local server, see [server/README.md](server/README.md).
@@ -146,3 +192,10 @@ $env:QT_QPA_PLATFORM='offscreen'; .venv\Scripts\python -m pytest
 ```
 
 To try the plugin in a running OpenLP, copy `songsync` into the plugins folder as in *Install* and restart OpenLP.
+OpenLP can also run from the checkout, with the same plugins folder:
+
+```powershell
+cd ..\openlp; ..\openlp-songsync\.venv\Scripts\python run_openlp.py
+```
+
+Only one OpenLP can run at a time, so close any installed copy first.

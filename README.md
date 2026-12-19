@@ -1,0 +1,121 @@
+# SongSync – community plugin for OpenLP 3.1.x
+
+| Folder      | What it is                                                     |
+|-------------|----------------------------------------------------------------|
+| `songsync/` | The plugin. This folder is what gets copied into OpenLP.        |
+| `server/`   | A Docker test server implementing the sync protocol.           |
+| `tests/`    | Tests, run against an OpenLP 3.1.x checkout.                   |
+
+Keeps OpenLP song libraries on several computers in step through a SongSync server. Songs travel as
+OpenLyrics XML.
+It installs next to an official OpenLP build: you copy a folder, nothing in OpenLP is modified or rebuilt.
+
+## Requirements
+
+- OpenLP **3.1.0 or later** (tested against 3.1.7). Earlier versions have no community plugin loader.
+- The Songs plugin enabled.
+- Uses only packages bundled with OpenLP (PyQt5, requests, SQLAlchemy, lxml) – nothing to `pip install`.
+
+## Install
+
+OpenLP looks for community plugins in `<OS data folder>/contrib/plugins/<name>/<name>plugin.py`:
+
+| OS      | Folder                                                    |
+|---------|-----------------------------------------------------------|
+| Windows | `%APPDATA%\openlp\data\contrib\plugins\`                  |
+| macOS   | `~/Library/Application Support/openlp/Data/contrib/plugins/` |
+| Linux   | `~/.local/share/openlp/contrib/plugins/`                  |
+
+> This is always the OS data folder. Moving the data location in *Settings > Advanced*, or running
+> OpenLP in portable mode, does **not** change where 3.1.x looks for plugins.
+
+1. Close OpenLP.
+2. Copy the `songsync` folder of this repository into the folder above (Windows, from the repository root):
+
+   ```powershell
+   New-Item -ItemType Directory -Force "$env:APPDATA\openlp\data\contrib\plugins"
+   Copy-Item -Recurse -Force songsync "$env:APPDATA\openlp\data\contrib\plugins\"
+   ```
+
+   You should end up with `...\contrib\plugins\songsync\songsyncplugin.py`.
+3. Start OpenLP, open *Settings > Manage Plugins*, select **SongSync** and set it to *Active*.
+4. In *Settings > Configure OpenLP > SongSync*, enter the server URL and API token.
+5. Run *Tools > Sync Songs*.
+
+## Uninstall
+
+Close OpenLP and delete the `contrib\plugins\songsync` folder. Its settings (`songsync/*`) stay in
+OpenLP's configuration but are ignored.
+
+## How syncing works
+
+*Tools > Sync Songs* does a two-way sync:
+
+1. **Pull.** Fetch every song the server changed since this install's last sync. New songs are imported;
+   songs already here are updated in place.
+2. **Push.** Send the songs that are new here or edited since the last sync.
+
+The result dialog lists what was received and sent, and any conflicts.
+
+- **Identity.** Each song gets a UUID, stored in the plugin's own database
+  (`<data folder>/songsync/songsync.sqlite`). OpenLP's song database is not altered. Songs with the same local
+  id on two computers stay separate songs.
+- **Conflicts.** If a song was edited here and elsewhere since the last sync, the edit with the later
+  "last modified" time wins on every computer. The dialog names the songs this affected.
+- **Deleting.** A song deleted here stays deleted here, but is not deleted on the server or other computers.
+- **Changing server.** Pointing the plugin at a different server URL starts that server from scratch:
+  everything is pulled and pushed again, keeping the same UUIDs. The same happens when the server at the same
+  URL was reset or replaced: before every sync the plugin checks the server's ID and latest revision
+  (from `/health`).
+
+## Server protocol (v1)
+
+All requests send `Authorization: Bearer <token>`.
+
+**Server ID:** `GET <server>/health` (no token needed) returns `{"status": "ok", "protocol": 1, "server_id": "…", "revision": 7}`.
+The ID must stay the same for as long as the server keeps its data, and change when the data is reset.
+`revision` is the latest stored revision; a client whose cursor is past it knows the server lost data. Both are
+optional: without them a server is recognised by its URL only.
+
+**Pull:** `GET <server>/api/songs/changes?since=<cursor>` returns songs with a revision above `since`,
+oldest first. Repeat with the returned `cursor` while `more` is true.
+
+```json
+{"songs": [{"uuid": "…", "title": "…", "last_modified": "2026-12-01T09:30:00", "openlyrics": "<song …>",
+            "revision": 7}],
+ "cursor": 7, "more": false}
+```
+
+**Push:** `POST <server>/api/songs/sync`
+
+```json
+{"client": "openlp-songsync", "version": "0.2.0", "protocol": 1,
+ "songs": [{"uuid": "…", "title": "…", "last_modified": "…", "openlyrics": "<song …>", "base_revision": 7}]}
+```
+
+`base_revision` is the server revision the edit is based on (`null` for a song the server has never seen).
+The server replies with one result per song: `created`, `updated` (base revision was current),
+`unchanged` (same content), or `conflict` (the server's copy changed since `base_revision`; nothing stored).
+Every stored change gets a new, increasing revision number.
+
+## Notes
+
+- The API token is stored in plain text in OpenLP's settings (registry on Windows, ini file elsewhere).
+- The sync runs on the UI thread, so OpenLP pauses while it runs (each request times out after 30 s).
+- The plugin uses relative imports and must stay a self-contained folder.
+- To test against a local server, see [server/README.md](server/README.md).
+
+## Development
+
+OpenLP 3.1.x is not on PyPI, so the tests import OpenLP from a source checkout of the matching version.
+By default that is an `openlp` folder next to this repository; set `OPENLP_SRC` to use another one.
+
+```powershell
+git clone --branch 3.1.7 https://gitlab.com/openlp/openlp.git ..\openlp
+python -m venv .venv
+.venv\Scripts\pip install -r requirements-dev.txt
+$env:QT_QPA_PLATFORM='offscreen'; .venv\Scripts\python -m pytest
+.venv\Scripts\flake8 songsync tests server
+```
+
+To try the plugin in a running OpenLP, copy `songsync` into the plugins folder as in *Install* and restart OpenLP.

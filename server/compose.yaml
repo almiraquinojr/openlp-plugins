@@ -1,0 +1,16 @@
+services:
+  songsync:
+    build: .
+    image: songsync-test-server
+    environment:
+      # Change this, and enter the same value in OpenLP > Settings > SongSync > API token.
+      SONGSYNC_TOKEN: dev-token
+    ports:
+      # Reachable from the local network. For this computer only, use "127.0.0.1:8080:8080".
+      - "8080:8080"
+    volumes:
+      - songsync-data:/data
+    restart: unless-stopped
+
+volumes:
+  songsync-data:

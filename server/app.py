@@ -1,0 +1,306 @@
+# -*- coding: utf-8 -*-
+
+##########################################################################
+# OpenLP - Open Source Lyrics Projection                                 #
+# ---------------------------------------------------------------------- #
+# Copyright (c) 2008-2024 OpenLP Developers                              #
+# ---------------------------------------------------------------------- #
+# This program is free software: you can redistribute it and/or modify   #
+# it under the terms of the GNU General Public License as published by   #
+# the Free Software Foundation, either version 3 of the License, or      #
+# (at your option) any later version.                                    #
+#                                                                        #
+# This program is distributed in the hope that it will be useful,        #
+# but WITHOUT ANY WARRANTY; without even the implied warranty of         #
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the          #
+# GNU General Public License for more details.                           #
+#                                                                        #
+# You should have received a copy of the GNU General Public License      #
+# along with this program.  If not, see <https://www.gnu.org/licenses/>. #
+##########################################################################
+"""
+A minimal SongSync test server implementing protocol v1 of the SongSync OpenLP plugin.
+
+Songs are identified by a UUID the client assigns. Every stored change gets a new, increasing ``revision``
+number, which clients use to fetch what changed since their last sync (``/api/songs/changes``) and to detect
+conflicting edits (``base_revision`` on push). Each database gets a random ``server_id`` when it is created;
+``/health`` reports it with the latest revision, so a client notices when the server it syncs with was reset or
+replaced. It is meant for
+local testing only.
+"""
+import hmac
+import html
+import os
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+
+from flask import Flask, Response, g, jsonify, request
+
+DB_PATH = os.environ.get('SONGSYNC_DB', '/data/songsync.sqlite')
+API_TOKEN = os.environ.get('SONGSYNC_TOKEN', '')
+MAX_BODY_BYTES = 50 * 1024 * 1024
+DEFAULT_CHANGES_LIMIT = 200
+MAX_CHANGES_LIMIT = 1000
+PROTOCOL_VERSION = 1
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS songs (
+    uuid TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    last_modified TEXT,
+    openlyrics TEXT NOT NULL,
+    revision INTEGER NOT NULL UNIQUE,
+    received_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS syncs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    received_at TEXT NOT NULL,
+    client TEXT,
+    version TEXT,
+    song_count INTEGER NOT NULL,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL,
+    unchanged INTEGER NOT NULL,
+    conflicts INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+app = Flask(__name__)
+app.config['MAX_CONTENT_LENGTH'] = MAX_BODY_BYTES
+
+
+def connect():
+    # isolation_level=None lets us issue BEGIN IMMEDIATE ourselves, so revision numbers are allocated
+    # by one writer at a time.
+    db = sqlite3.connect(DB_PATH, isolation_level=None)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def get_db():
+    if 'db' not in g:
+        g.db = connect()
+    return g.db
+
+
+@app.teardown_appcontext
+def close_db(_error):
+    db = g.pop('db', None)
+    if db is not None:
+        db.close()
+
+
+def init_db():
+    os.makedirs(os.path.dirname(DB_PATH) or '.', exist_ok=True)
+    db = connect()
+    try:
+        columns = {row['name'] for row in db.execute('PRAGMA table_info(songs)')}
+        if columns and 'uuid' not in columns:
+            # Data from protocol v0 (keyed by OpenLP's local id) cannot be mapped to UUIDs: start over.
+            db.execute('DROP TABLE songs')
+            db.execute('DROP TABLE IF EXISTS syncs')
+            db.execute('DROP TABLE IF EXISTS meta')
+        db.executescript(SCHEMA)
+        # Created once per database. A new database (or deleted volume) gets a new id, which tells clients that
+        # this server no longer has what they sent before.
+        db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('server_id', ?)", (str(uuid.uuid4()),))
+        return db.execute("SELECT value FROM meta WHERE key = 'server_id'").fetchone()['value']
+    finally:
+        db.close()
+
+
+def error(status, message):
+    return jsonify({'error': message}), status
+
+
+def is_authorised():
+    if not API_TOKEN:
+        return True
+    header = request.headers.get('Authorization', '')
+    scheme, _, token = header.partition(' ')
+    return scheme.lower() == 'bearer' and hmac.compare_digest(token.encode(), API_TOKEN.encode())
+
+
+def normalise_uuid(value):
+    """Return the canonical form of a UUID string, or None if it is not one."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return str(uuid.UUID(value))
+    except ValueError:
+        return None
+
+
+def validate_song(song):
+    """Return an error message for an invalid song payload, or None."""
+    if not isinstance(song, dict):
+        return 'each song must be an object'
+    if normalise_uuid(song.get('uuid')) is None:
+        return 'uuid must be a UUID string'
+    if not isinstance(song.get('title'), str):
+        return 'title must be a string'
+    if not isinstance(song.get('openlyrics'), str) or not song['openlyrics'].strip():
+        return 'openlyrics must be a non-empty string'
+    if song.get('last_modified') is not None and not isinstance(song['last_modified'], str):
+        return 'last_modified must be a string or null'
+    base = song.get('base_revision')
+    if base is not None and (not isinstance(base, int) or isinstance(base, bool)):
+        return 'base_revision must be an integer or null'
+    return None
+
+
+def current_cursor(db):
+    return db.execute('SELECT COALESCE(MAX(revision), 0) FROM songs').fetchone()[0]
+
+
+def song_json(row, with_lyrics=True):
+    data = {'uuid': row['uuid'], 'title': row['title'], 'last_modified': row['last_modified'],
+            'revision': row['revision']}
+    if with_lyrics:
+        data['openlyrics'] = row['openlyrics']
+    return data
+
+
+@app.get('/health')
+def health():
+    db = get_db()
+    return jsonify({'status': 'ok', 'protocol': PROTOCOL_VERSION, 'server_id': SERVER_ID,
+                    'revision': current_cursor(db)})
+
+
+@app.post('/api/songs/sync')
+def sync_songs():
+    """
+    Store pushed songs. Per song, the result is one of:
+
+    * ``created``: the UUID was new.
+    * ``updated``: ``base_revision`` matched the stored revision, so the client's edit was based on the latest
+      server version and replaced it.
+    * ``unchanged``: the stored song already has this exact content.
+    * ``conflict``: someone else changed the song since ``base_revision``; nothing was stored. The client should
+      pull the song and decide.
+    """
+    if not is_authorised():
+        return error(401, 'invalid or missing API token')
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or not isinstance(body.get('songs'), list):
+        return error(400, 'body must be a JSON object with a "songs" list')
+    for index, song in enumerate(body['songs']):
+        problem = validate_song(song)
+        if problem:
+            return error(400, f'songs[{index}]: {problem}')
+    now = datetime.now(timezone.utc).isoformat(timespec='seconds')
+    db = get_db()
+    results = []
+    counts = {'created': 0, 'updated': 0, 'unchanged': 0, 'conflict': 0}
+    db.execute('BEGIN IMMEDIATE')
+    try:
+        next_revision = current_cursor(db) + 1
+        for song in body['songs']:
+            song_uuid = normalise_uuid(song['uuid'])
+            row = db.execute('SELECT * FROM songs WHERE uuid = ?', (song_uuid,)).fetchone()
+            if row is None:
+                status = 'created'
+            elif row['openlyrics'] == song['openlyrics'] and row['title'] == song['title']:
+                status = 'unchanged'
+            elif song.get('base_revision') == row['revision']:
+                status = 'updated'
+            else:
+                status = 'conflict'
+            counts[status] += 1
+            if status in ('created', 'updated'):
+                revision = next_revision
+                next_revision += 1
+                db.execute('INSERT INTO songs (uuid, title, last_modified, openlyrics, revision, received_at) '
+                           'VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(uuid) DO UPDATE SET title = excluded.title, '
+                           'last_modified = excluded.last_modified, openlyrics = excluded.openlyrics, '
+                           'revision = excluded.revision, received_at = excluded.received_at',
+                           (song_uuid, song['title'], song.get('last_modified'), song['openlyrics'], revision,
+                            now))
+            else:
+                revision = row['revision']
+            results.append({'uuid': song_uuid, 'status': status, 'revision': revision})
+        db.execute('INSERT INTO syncs (received_at, client, version, song_count, created, updated, unchanged, '
+                   'conflicts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                   (now, str(body.get('client', ''))[:100], str(body.get('version', ''))[:50], len(body['songs']),
+                    counts['created'], counts['updated'], counts['unchanged'], counts['conflict']))
+        db.execute('COMMIT')
+    except Exception:
+        db.execute('ROLLBACK')
+        raise
+    return jsonify({'results': results, 'cursor': current_cursor(db), 'created': counts['created'],
+                    'updated': counts['updated'], 'unchanged': counts['unchanged'],
+                    'conflicts': counts['conflict']})
+
+
+@app.get('/api/songs/changes')
+def song_changes():
+    """
+    Songs whose revision is greater than ``since``, oldest first. Repeat with the returned ``cursor`` while
+    ``more`` is true.
+    """
+    if not is_authorised():
+        return error(401, 'invalid or missing API token')
+    since = request.args.get('since', 0, type=int)
+    limit = min(max(request.args.get('limit', DEFAULT_CHANGES_LIMIT, type=int), 1), MAX_CHANGES_LIMIT)
+    rows = get_db().execute('SELECT * FROM songs WHERE revision > ? ORDER BY revision LIMIT ?',
+                            (since, limit + 1)).fetchall()
+    more = len(rows) > limit
+    rows = rows[:limit]
+    cursor = rows[-1]['revision'] if rows else since
+    return jsonify({'songs': [song_json(row) for row in rows], 'cursor': cursor, 'more': more})
+
+
+@app.get('/api/songs')
+def list_songs():
+    if not is_authorised():
+        return error(401, 'invalid or missing API token')
+    rows = get_db().execute('SELECT * FROM songs ORDER BY title')
+    return jsonify([song_json(row, with_lyrics=False) for row in rows])
+
+
+@app.get('/api/songs/<song_uuid>')
+def get_song(song_uuid):
+    if not is_authorised():
+        return error(401, 'invalid or missing API token')
+    row = get_db().execute('SELECT openlyrics FROM songs WHERE uuid = ?', (normalise_uuid(song_uuid),)).fetchone()
+    if row is None:
+        return error(404, 'song not found')
+    return Response(row['openlyrics'], mimetype='application/xml')
+
+
+@app.get('/')
+def index():
+    db = get_db()
+    songs = db.execute('SELECT * FROM songs ORDER BY title').fetchall()
+    syncs = db.execute('SELECT * FROM syncs ORDER BY id DESC LIMIT 10').fetchall()
+    song_rows = ''.join(
+        f'<tr><td>{html.escape(row["title"])}</td><td><code>{row["uuid"]}</code></td><td>{row["revision"]}</td>'
+        f'<td>{html.escape(row["last_modified"] or "")}</td><td>{html.escape(row["received_at"])}</td></tr>'
+        for row in songs) or '<tr><td colspan="5">No songs yet.</td></tr>'
+    sync_rows = ''.join(
+        f'<tr><td>{html.escape(row["received_at"])}</td><td>{html.escape(row["client"] or "")} '
+        f'{html.escape(row["version"] or "")}</td><td>{row["song_count"]}</td><td>{row["created"]}</td>'
+        f'<td>{row["updated"]}</td><td>{row["unchanged"]}</td><td>{row["conflicts"]}</td></tr>'
+        for row in syncs) or '<tr><td colspan="7">No syncs yet.</td></tr>'
+    page = f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>SongSync test server</title>
+<style>body{{font-family:system-ui,sans-serif;margin:2rem;}}table{{border-collapse:collapse;margin-bottom:2rem;}}
+td,th{{border:1px solid #ccc;padding:.3rem .6rem;text-align:left;}}th{{background:#f3f3f3;}}</style></head>
+<body><h1>SongSync test server</h1>
+<p>Protocol v{PROTOCOL_VERSION} &middot; latest revision {current_cursor(db)}</p>
+<h2>Songs ({len(songs)})</h2>
+<table><tr><th>Title</th><th>UUID</th><th>Revision</th><th>Last modified</th><th>Received</th></tr>
+{song_rows}</table>
+<h2>Recent pushes</h2>
+<table><tr><th>Received</th><th>Client</th><th>Songs</th><th>Created</th><th>Updated</th><th>Unchanged</th>
+<th>Conflicts</th></tr>{sync_rows}</table></body></html>"""
+    return Response(page, mimetype='text/html')
+
+
+SERVER_ID = init_db()

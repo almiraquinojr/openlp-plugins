@@ -74,6 +74,13 @@ The result window lists every song received or sent, with the computer that chan
   *Tools > Restore Deleted Songs…* can bring it back: here at once, and on the other computers at their next
   sync. A server without deletion support (no `deletions` in `/health`'s `features`) is never sent deletions:
   there a deleted song stays deleted on this computer only.
+- **When OpenLP starts and closes.** At startup the plugin asks the server whether other computers changed songs
+  since the last sync and, if they did, offers to sync. When OpenLP is closed it also counts the songs added, edited
+  or deleted here, and asks *Sync*, *Don't Sync* or *Cancel* (which keeps OpenLP open) before OpenLP's own questions.
+  The check changes nothing, and the songs this computer sent itself do not count as changes. If the sync on closing
+  leaves conflicts or failures, the log opens so they can be resolved first. Nothing is asked when there is nothing
+  to sync, when no server is set, or when the server does not answer within 5 seconds. Both checks can be turned off
+  in *Settings > Configure OpenLP > SongSync*.
 - **Changing server.** Pointing the plugin at a different server URL starts that server from scratch:
   everything is pulled and pushed again, keeping the same UUIDs. The same happens when the server at the same
   URL was reset or replaced: before every sync the plugin checks the server's ID and latest revision
@@ -119,7 +126,8 @@ Every stored change gets a new, increasing revision number.
 ## Notes
 
 - The API token is stored in plain text in OpenLP's settings (registry on Windows, ini file elsewhere).
-- The sync runs on the UI thread, so OpenLP pauses while it runs (each request times out after 30 s).
+- The sync runs on the UI thread, so OpenLP pauses while it runs (each request times out after 30 s; the checks when
+  OpenLP starts and closes after 5 s).
 - The plugin uses `qtawesome` for its icons, which OpenLP bundles.
 - The plugin uses relative imports and must stay a self-contained folder.
 - To test against a local server, see [server/README.md](server/README.md).

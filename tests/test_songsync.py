@@ -35,10 +35,11 @@ from openlp.plugins.songs.lib.db import Song, init_schema as init_songs_schema
 from openlp.plugins.songs.lib.openlyricsxml import OpenLyrics
 
 from songsync.lib.db import SongLink, init_schema as init_links_schema
-from songsync.lib.sync import (CHANGES_ENDPOINT, HEALTH_ENDPOINT, SYNC_ENDPOINT, Change, Choice, SyncClient,
-                               SyncEngine, SyncError, copy_title, song_to_payload)
+from songsync.lib.sync import (CHANGES_ENDPOINT, CHECK_TIMEOUT, HEALTH_ENDPOINT, REQUEST_TIMEOUT, SYNC_ENDPOINT,
+                               Change, Choice, Pending, SyncClient, SyncEngine, SyncError, copy_title,
+                               song_to_payload)
 from songsync.lib.settingstab import SongSyncTab
-from songsync.songsyncplugin import SongSyncPlugin, instance_name
+from songsync.songsyncplugin import PendingChanges, SongSyncPlugin, instance_name
 
 OPENLYRICS_PATH = Path(__file__).parent / 'resources' / 'openlyrics'
 
@@ -316,6 +317,71 @@ def test_settings_tab_saves_instance_name(settings, state):
     assert settings.value('songsync/instance name') == 'Church'
 
 
+def test_settings_tab_saves_automatic_checks(settings, state):
+    """The checks when OpenLP starts and closes are on by default and can be turned off"""
+    tab = SongSyncTab(None, 'SongSync')
+    tab.load()
+    assert tab.check_on_start_check_box.isChecked() and tab.check_on_close_check_box.isChecked()
+
+    tab.check_on_start_check_box.setChecked(False)
+    tab.save()
+
+    assert settings.value('songsync/check on start') is False
+    assert settings.value('songsync/check on close') is True
+
+
+# Pending changes, as the plugin finds them
+
+def _pending(settings, server_id='id-1', server_revision=9, cursor_server='https://songs.example.org', **kwargs):
+    """Run plugin.pending_changes() against a mocked client and engine; return (result, client mock, engine)."""
+    Registry().register('songs_manager', MagicMock())
+    settings.setValue('songsync/server url', 'https://songs.example.org')
+    settings.setValue('songsync/cursor server', cursor_server)
+    settings.setValue('songsync/server id', 'id-1')
+    settings.setValue('songsync/cursor', 5)
+    with patch('songsync.songsyncplugin.DBManager'), \
+            patch('songsync.songsyncplugin.SyncClient') as MockedClient, \
+            patch('songsync.songsyncplugin.SyncEngine') as MockedEngine:
+        MockedClient.return_value.server_info.return_value = (server_id, server_revision)
+        MockedEngine.return_value.pending.return_value = Pending(incoming=2, outgoing=1)
+        result = SongSyncPlugin().pending_changes(**kwargs)
+    return result, MockedClient, MockedEngine.return_value
+
+
+def test_pending_changes_checks_from_cursor_with_short_timeout(settings, state):
+    """The check starts from the saved cursor and gives up quickly when the server does not answer"""
+    result, MockedClient, engine = _pending(settings, local=False)
+
+    assert result == PendingChanges(incoming=2, outgoing=1)
+    engine.pending.assert_called_once_with(5, False)
+    assert MockedClient.call_args.kwargs['timeout'] == CHECK_TIMEOUT
+
+
+def test_pending_changes_server_changed(settings, state):
+    """A different or reset server needs a full sync, without counting"""
+    result, _client, engine = _pending(settings, server_id='id-2')
+
+    assert result == PendingChanges(server_changed=True) and result
+    engine.pending.assert_not_called()
+
+
+def test_pending_changes_quiet_when_unreachable(settings, state):
+    """A server out of reach means nothing to offer"""
+    Registry().register('songs_manager', MagicMock())
+    settings.setValue('songsync/server url', 'https://songs.example.org')
+    with patch('songsync.songsyncplugin.DBManager'), patch('songsync.songsyncplugin.SyncClient') as MockedClient:
+        MockedClient.return_value.server_info.side_effect = SyncError('offline')
+        assert not SongSyncPlugin().pending_changes()
+
+
+def test_pending_changes_without_server_url(settings, state):
+    """Nothing is checked before a server is set"""
+    Registry().register('songs_manager', MagicMock())
+    with patch('songsync.songsyncplugin.DBManager'), patch('songsync.songsyncplugin.SyncClient') as MockedClient:
+        assert not SongSyncPlugin().pending_changes()
+    MockedClient.assert_not_called()
+
+
 # HTTP client
 
 def test_song_to_payload():
@@ -351,6 +417,16 @@ def test_push_sends_songs_with_token():
     assert kwargs['headers']['Authorization'] == 'Bearer secret'
     assert kwargs['json']['songs'] == [{'uuid': 'u'}]
     assert kwargs['json']['instance'] == 'Church'
+
+
+def test_client_timeout():
+    """Requests wait REQUEST_TIMEOUT seconds unless the client was given a shorter timeout"""
+    with patch('songsync.lib.sync.requests.request') as mocked_request:
+        mocked_request.return_value.json.return_value = {}
+        SyncClient('https://songs.example.org', '', '0.2.0').server_info()
+        SyncClient('https://songs.example.org', '', '0.2.0', timeout=CHECK_TIMEOUT).server_info()
+
+    assert [call.kwargs['timeout'] for call in mocked_request.call_args_list] == [REQUEST_TIMEOUT, CHECK_TIMEOUT]
 
 
 def test_changes_follows_pages():
@@ -896,3 +972,90 @@ def test_failed_update_leaves_song_untouched(instance_a, instance_b, server):
     assert [(entry.kind, entry.title) for entry in report.entries] == [(Change.FAILED, 'Amazing Grace')]
     instance_b.songs.session.expire_all()
     assert instance_b.titles() == ['Amazing Grace']
+
+
+# Checking for changes (when OpenLP starts and closes)
+
+def test_pending_ignores_own_pushes(instance_a):
+    """Right after a sync nothing is pending, although the server's revisions are past the saved cursor"""
+    instance_a.add_song('Amazing Grace.xml')
+    instance_a.add_song('What a friend we have in Jesus.xml')
+    instance_a.sync()
+    assert instance_a.server.revision > instance_a.cursor
+
+    pending = instance_a.engine.pending(instance_a.cursor)
+
+    assert (pending.incoming, pending.outgoing) == (0, 0)
+    assert not pending
+
+
+def test_pending_counts_other_computers_changes(instance_a, instance_b):
+    """Songs added, edited or deleted on another computer are incoming, and checking does not apply them"""
+    song = _shared_song(instance_a, instance_b)
+    instance_a.add_song('What a friend we have in Jesus.xml')
+    instance_a.edit(song, 'New Title', datetime(2030, 1, 1))
+    instance_a.sync()
+
+    pending = instance_b.engine.pending(instance_b.cursor)
+
+    assert (pending.incoming, pending.outgoing) == (2, 0)
+    assert instance_b.titles() == ['Amazing Grace']
+    assert instance_b.sync().count(Change.RECEIVED_NEW, Change.RECEIVED_UPDATE) == 2
+
+
+def test_pending_counts_local_changes_without_saving(instance_a, instance_b):
+    """New, edited and deleted songs here are outgoing; checking neither links new songs nor marks deletions"""
+    song = _shared_song(instance_a, instance_b)
+    instance_b.add_song('What a friend we have in Jesus.xml')
+    instance_b.sync()
+    instance_a.sync()
+    instance_a.songs.delete_object(Song, song.id)
+    instance_a.edit(instance_a.songs.get_all_objects(Song)[0], 'Edited', datetime(2030, 1, 1))
+    instance_a.add_song('Amazing Grace.xml')
+    links_before = [(link.uuid, link.song_id) for link in instance_a.links.get_all_objects(SongLink)]
+
+    pending = instance_a.engine.pending(instance_a.cursor)
+
+    assert (pending.incoming, pending.outgoing) == (0, 3)
+    assert [(link.uuid, link.song_id) for link in instance_a.links.get_all_objects(SongLink)] == links_before
+    assert instance_a.sync().count(Change.SENT_NEW, Change.SENT_UPDATE, Change.SENT_DELETE) == 3
+
+
+def test_pending_without_local_changes(instance_a):
+    """With local=False only the server is checked"""
+    instance_a.add_song('Amazing Grace.xml')
+
+    pending = instance_a.engine.pending(0, local=False)
+
+    assert (pending.incoming, pending.outgoing) == (0, 0)
+    assert instance_a.links.get_all_objects(SongLink) == []
+
+
+def test_pending_ignores_what_would_change_nothing(instance_a, instance_b, server):
+    """A song deleted before this computer had it, or deleted here and there, is not news"""
+    song = _shared_song(instance_a, instance_b)
+    instance_a.add_song('What a friend we have in Jesus.xml')
+    instance_a.sync()
+    (new_song,) = [s for s in instance_a.songs.get_all_objects(Song) if s.id != song.id]
+    instance_a.songs.delete_object(Song, new_song.id)
+    instance_b.songs.delete_object(Song, instance_b.song().id)
+    instance_a.songs.delete_object(Song, song.id)
+    instance_a.sync()
+
+    pending = instance_b.engine.pending(instance_b.cursor, local=False)
+
+    assert pending.incoming == 0
+
+
+def test_pending_counts_restore_of_song_deleted_here(instance_a, instance_b, server):
+    """A song deleted everywhere and then restored on another computer is incoming"""
+    song = _shared_song(instance_a, instance_b)
+    instance_a.songs.delete_object(Song, song.id)
+    instance_a.sync()
+    instance_b.sync()
+    (remote,) = instance_a.engine.deleted_songs()
+    instance_a.engine.restore(remote)
+
+    pending = instance_b.engine.pending(instance_b.cursor)
+
+    assert (pending.incoming, pending.outgoing) == (1, 0)

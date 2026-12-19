@@ -26,9 +26,11 @@ without rebuilding OpenLP. It uses relative imports so the folder can live anywh
 """
 import logging
 import socket
+from dataclasses import dataclass
 from datetime import datetime
 
 import qtawesome as qta
+from PyQt5 import QtCore, QtWidgets
 
 from openlp.core.state import State
 from openlp.core.common.i18n import translate
@@ -44,7 +46,7 @@ from .lib.conflictdialog import ConflictDialog
 from .lib.reportdialog import SyncReportDialog
 from .lib.restoredialog import RestoreDialog
 from .lib.settingstab import SongSyncTab
-from .lib.sync import SyncClient, SyncEngine, SyncError
+from .lib.sync import CHECK_TIMEOUT, Change, SyncClient, SyncEngine, SyncError
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +65,9 @@ __default_settings__ = {
     'songsync/cursor': 0,
     'songsync/cursor server': '',
     'songsync/server id': '',
+    # Look for changes to sync when OpenLP starts (on the server) and closes (on the server and here), and ask.
+    'songsync/check on start': True,
+    'songsync/check on close': True,
     # Read by DBManager for the plugin's link database.
     'songsync/db type': 'sqlite',
     'songsync/db username': '',
@@ -73,11 +78,72 @@ __default_settings__ = {
 Settings.extend_default_settings(__default_settings__)
 
 
+@dataclass
+class PendingChanges:
+    """
+    What a sync would do, as found by :meth:`SongSyncPlugin.pending_changes`. ``server_changed`` means this computer
+    never synced with the server, or the server was changed or reset since, so a sync starts over and counting would
+    mean nothing.
+    """
+    incoming: int = 0
+    outgoing: int = 0
+    server_changed: bool = False
+
+    def __bool__(self):
+        return bool(self.incoming or self.outgoing or self.server_changed)
+
+
+SYNC, SKIP, CANCEL = 'sync', 'skip', 'cancel'
+
+
+def ask_before_closing(parent, text):
+    """
+    Ask whether to sync before OpenLP closes.
+
+    :param text: What there is to sync.
+    :return: SYNC, SKIP (close without syncing) or CANCEL (keep OpenLP open).
+    """
+    box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Question, translate('SongSyncPlugin', 'Sync Songs'),
+                                text + '\n\n' + translate('SongSyncPlugin', 'Sync before closing?'),
+                                QtWidgets.QMessageBox.NoButton, parent)
+    sync_button = box.addButton(translate('SongSyncPlugin', '&Sync'), QtWidgets.QMessageBox.AcceptRole)
+    skip_button = box.addButton(translate('SongSyncPlugin', "&Don't Sync"), QtWidgets.QMessageBox.DestructiveRole)
+    cancel_button = box.addButton(QtWidgets.QMessageBox.Cancel)
+    box.setDefaultButton(sync_button)
+    box.setEscapeButton(cancel_button)
+    box.exec()
+    return {sync_button: SYNC, skip_button: SKIP}.get(box.clickedButton(), CANCEL)
+
+
+def plural(count, one, many):
+    """``one`` when ``count`` is 1, else ``many`` with ``{count}`` filled in."""
+    return one if count == 1 else many.format(count=count)
+
+
 def instance_name(settings):
     """
     The name this computer pushes under: the one set in the SongSync settings, or else the computer's host name.
     """
     return settings.value('songsync/instance name').strip() or socket.gethostname()
+
+
+class CloseWatcher(QtCore.QObject):
+    """
+    Calls ``on_close`` before OpenLP's main window handles a close (its "Save service?" and exit questions come
+    after). The close is cancelled when ``on_close`` returns False.
+
+    OpenLP offers plugins no hook before it closes: :meth:`Plugin.finalise` runs once closing is under way, and also
+    when the plugin is just deactivated.
+    """
+    def __init__(self, on_close):
+        super(CloseWatcher, self).__init__()
+        self.on_close = on_close
+
+    def eventFilter(self, obj, event):
+        if event.type() == QtCore.QEvent.Close and not self.on_close():
+            event.ignore()
+            return True
+        return False
 
 
 class SongSyncPlugin(Plugin):
@@ -88,6 +154,7 @@ class SongSyncPlugin(Plugin):
         super(SongSyncPlugin, self).__init__('songsync', settings_tab_class=SongSyncTab, version=__version__)
         self.manager = DBManager('songsync', init_schema)
         self.engine = None
+        self.close_watcher = None
         self.weight = -3
         # Not the music note: that is the Songs plugin's, and the two sit together in Settings and Manage Plugins.
         # UiIcons() first, as it sets qtawesome's default colour from OpenLP's light or dark palette.
@@ -129,11 +196,131 @@ class SongSyncPlugin(Plugin):
         super(SongSyncPlugin, self).initialise()
         self.sync_songs_action.setVisible(True)
         self.restore_songs_action.setVisible(True)
+        self.close_watcher = CloseWatcher(self.check_on_close)
+        self.main_window.installEventFilter(self.close_watcher)
 
     def finalise(self):
         super(SongSyncPlugin, self).finalise()
         self.sync_songs_action.setVisible(False)
         self.restore_songs_action.setVisible(False)
+        if self.close_watcher is not None:
+            self.main_window.removeEventFilter(self.close_watcher)
+            self.close_watcher = None
+
+    def app_startup(self):
+        """
+        Once OpenLP is up and its event loop running, look for server changes to sync.
+        """
+        QtCore.QTimer.singleShot(0, self.check_on_start)
+
+    def check_on_start(self):
+        """
+        Offer a sync when the server has changes from other computers. Quiet when there are none, when the check
+        is turned off or no server is set, and when the server cannot be reached.
+        """
+        if not self.settings.value('songsync/check on start'):
+            return
+        pending = self.pending_changes(local=False)
+        if not pending:
+            return
+        if pending.server_changed:
+            text = self._server_changed_text()
+        else:
+            text = plural(pending.incoming,
+                          translate('SongSyncPlugin', '1 song changed on other computers since the last sync.'),
+                          translate('SongSyncPlugin', '{count} songs changed on other computers since the last '
+                                    'sync.'))
+        answer = QtWidgets.QMessageBox.question(
+            self.main_window, translate('SongSyncPlugin', 'Sync Songs'),
+            text + '\n\n' + translate('SongSyncPlugin', 'Sync now?'),
+            QtWidgets.QMessageBox.StandardButtons(QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No),
+            QtWidgets.QMessageBox.Yes)
+        if answer == QtWidgets.QMessageBox.Yes:
+            self.on_sync_songs()
+
+    def check_on_close(self):
+        """
+        Before OpenLP closes, offer a sync when there are changes here or on the server.
+
+        :return: False to keep OpenLP open.
+        """
+        if not self.settings.value('songsync/check on close') or \
+                not getattr(Registry().get('application'), 'is_event_loop_active', False):
+            return True
+        pending = self.pending_changes()
+        if not pending:
+            return True
+        if pending.server_changed:
+            text = self._server_changed_text()
+        else:
+            parts = []
+            if pending.outgoing:
+                parts.append(plural(pending.outgoing,
+                                    translate('SongSyncPlugin', '1 song changed on this computer.'),
+                                    translate('SongSyncPlugin', '{count} songs changed on this computer.')))
+            if pending.incoming:
+                parts.append(plural(pending.incoming,
+                                    translate('SongSyncPlugin', '1 song changed on other computers.'),
+                                    translate('SongSyncPlugin', '{count} songs changed on other computers.')))
+            text = ' '.join(parts)
+        answer = ask_before_closing(self.main_window, text)
+        if answer == CANCEL:
+            return False
+        if answer == SYNC:
+            try:
+                report = self.sync_songs()
+            except SyncError as error:
+                critical_error_message_box(
+                    translate('SongSyncPlugin', 'Sync Failed'),
+                    str(error) + '\n\n' + translate('SongSyncPlugin',
+                                                    'Your changes are kept and will be sent at the next sync.'))
+                return True
+            # Only worth stopping for when something needs the user's attention.
+            if report.conflicts or report.count(Change.FAILED, Change.RETRY):
+                self.show_report(report)
+        return True
+
+    def _server_changed_text(self):
+        """Why a sync would start over: this computer never synced, or the server changed since it last did."""
+        if not self.settings.value('songsync/cursor server'):
+            return translate('SongSyncPlugin', 'This computer has not synced its songs yet.')
+        return translate('SongSyncPlugin', 'The sync server was changed or reset since the last sync.')
+
+    def pending_changes(self, local=True):
+        """
+        Find what a sync would do, with a short timeout and without changing anything.
+
+        :param bool local: Also count the changes made here.
+        :return: A :class:`PendingChanges`, empty when no server is set or it cannot be reached.
+        """
+        server_url = self.settings.value('songsync/server url').strip().rstrip('/')
+        if not server_url or Registry().get('songs_manager') is None:
+            return PendingChanges()
+        client = self._client(server_url, timeout=CHECK_TIMEOUT)
+        try:
+            server_id, server_revision = client.server_info()
+            cursor, same_server = self._server_state(server_url, server_id, server_revision)
+            if not same_server:
+                return PendingChanges(server_changed=True)
+            pending = SyncEngine(self._songs_manager(), self.manager, client).pending(cursor, local)
+        except SyncError:
+            log.warning('SongSync could not check for changes', exc_info=True)
+            return PendingChanges()
+        return PendingChanges(pending.incoming, pending.outgoing)
+
+    def _server_state(self, server_url, server_id, server_revision):
+        """
+        :return: ``(cursor, same_server)``: the saved cursor, and whether it belongs to this server. It does not
+            when the URL changed, or the server was reset or replaced: its id changed, or it is behind what we
+            already pulled from it. Either check is skipped when the server does not report that value, or (id)
+            when we have none stored yet.
+        """
+        known_id = self.settings.value('songsync/server id')
+        cursor = self.settings.value('songsync/cursor')
+        same_server = (self.settings.value('songsync/cursor server') == server_url and
+                       (not server_id or not known_id or server_id == known_id) and
+                       (server_revision is None or cursor <= server_revision))
+        return cursor, same_server
 
     def sync_songs(self):
         """
@@ -146,13 +333,7 @@ class SongSyncPlugin(Plugin):
         server_url = self.settings.value('songsync/server url').strip().rstrip('/')
         client = self._client(server_url)
         server_id, server_revision = client.server_info()
-        known_id = self.settings.value('songsync/server id')
-        cursor = self.settings.value('songsync/cursor')
-        # The server was reset or replaced if its id changed, or if it is behind what we already pulled from it.
-        # Either check is skipped when the server does not report that value, or (id) when we have none stored yet.
-        same_server = (self.settings.value('songsync/cursor server') == server_url and
-                       (not server_id or not known_id or server_id == known_id) and
-                       (server_revision is None or cursor <= server_revision))
+        cursor, same_server = self._server_state(server_url, server_id, server_revision)
         if not same_server:
             # A different or reset server knows nothing of our revisions: start over, keeping the song UUIDs.
             log.info('SongSync server changed (%s, id %s): starting over', server_url, server_id)
@@ -181,10 +362,11 @@ class SongSyncPlugin(Plugin):
             raise SyncError(translate('SongSyncPlugin', 'The Songs plugin must be active to sync songs.'))
         return songs_manager
 
-    def _client(self, server_url=None):
+    def _client(self, server_url=None, timeout=None):
         server_url = server_url or self.settings.value('songsync/server url').strip().rstrip('/')
+        kwargs = {'timeout': timeout} if timeout else {}
         return SyncClient(server_url, self.settings.value('songsync/api token'), self.version,
-                          instance_name(self.settings))
+                          instance_name(self.settings), **kwargs)
 
     def on_restore_songs(self):
         """
@@ -214,6 +396,12 @@ class SongSyncPlugin(Plugin):
         except SyncError as error:
             critical_error_message_box(translate('SongSyncPlugin', 'Sync Failed'), str(error))
             return
+        self.show_report(report)
+
+    def show_report(self, report):
+        """
+        Show a sync's log, and the conflict window if the user asks for it.
+        """
         instance = instance_name(self.settings)
         dialog = SyncReportDialog(self.main_window, report, self.settings.value('songsync/server url'), instance,
                                   datetime.now())

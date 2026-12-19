@@ -54,6 +54,8 @@ HEALTH_ENDPOINT = '/health'
 SONGS_ENDPOINT = '/api/songs'
 DELETIONS = 'deletions'
 REQUEST_TIMEOUT = 30
+# For the checks when OpenLP starts and closes, which must not keep OpenLP waiting when the server is out of reach.
+CHECK_TIMEOUT = 5
 
 
 class SyncError(Exception):
@@ -137,6 +139,21 @@ class SyncReport:
         return bool(self.count(*Change.RECEIVED))
 
 
+@dataclass
+class Pending:
+    """
+    What a sync would do, found without changing anything: see :meth:`SyncEngine.pending`.
+
+    ``incoming`` counts the server's changes this computer does not have yet, ``outgoing`` the songs added, edited
+    or deleted here since the last sync.
+    """
+    incoming: int = 0
+    outgoing: int = 0
+
+    def __bool__(self):
+        return bool(self.incoming or self.outgoing)
+
+
 def parse_timestamp(value):
     """Parse an ISO 8601 timestamp from the server, or return None."""
     if not value:
@@ -199,11 +216,12 @@ class SyncClient(object):
     """
     Talks to a SongSync server over HTTP.
     """
-    def __init__(self, server_url, api_token, version, instance=''):
+    def __init__(self, server_url, api_token, version, instance='', timeout=REQUEST_TIMEOUT):
         self.server_url = server_url.strip().rstrip('/')
         self.api_token = api_token.strip()
         self.version = version
         self.instance = instance
+        self.timeout = timeout
         # Optional protocol features of the server, from server_info().
         self.features = set()
 
@@ -219,7 +237,7 @@ class SyncClient(object):
             headers['Authorization'] = f'Bearer {self.api_token}'
         try:
             response = requests.request(method, self.server_url + endpoint, headers=headers,
-                                        timeout=REQUEST_TIMEOUT, **kwargs)
+                                        timeout=self.timeout, **kwargs)
             response.raise_for_status()
         except requests.exceptions.RequestException as error:
             log.exception('SongSync request failed')
@@ -328,6 +346,44 @@ class SyncEngine(object):
                       link.uuid not in skip]
         self._push(pairs, report)
         return report
+
+    def pending(self, cursor, local=True):
+        """
+        Count what a sync from ``cursor`` would receive and, with ``local``, send. Changes nothing, here or on the
+        server.
+
+        Server changes this computer is already in step with, such as its own earlier pushes, are not counted.
+
+        :param int cursor: The cursor saved by the previous sync.
+        :param bool local: Also count the songs added, edited or deleted here.
+        :return: A :class:`Pending`.
+        """
+        pending = Pending()
+        links, gone = self._match_links({song.id: song for song in self.songs_manager.get_all_objects(Song)})
+        by_uuid = {link.uuid: link for link in self.link_manager.get_all_objects(SongLink)}
+        for remote, _revision in self.client.changes(cursor):
+            if self._is_news(remote, by_uuid.get(remote['uuid']), gone):
+                pending.incoming += 1
+        if local:
+            pending.outgoing = sum(1 for song in self.songs_manager.get_all_objects(Song)
+                                   if song.id not in links or self._needs_push(song, links[song.id]))
+            if self.client.supports_deletions:
+                pending.outgoing += sum(1 for link in self.link_manager.get_all_objects(SongLink)
+                                        if (link.song_id is None or link in gone) and not link.deleted and
+                                        link.server_revision is not None)
+        return pending
+
+    def _is_news(self, remote, link, gone):
+        """Whether pulling ``remote`` would change anything here. ``gone`` are links whose song was deleted here."""
+        deleted = remote.get('deleted') is True
+        if link is None:
+            return not deleted
+        if link.server_revision == remote['revision']:
+            return False
+        if link.song_id is None or link in gone:
+            # A song deleted here: only a restore or an edit there (a conflict) is news.
+            return self.client.supports_deletions and not deleted
+        return True
 
     def resolve(self, conflict, choice):
         """
@@ -477,21 +533,13 @@ class SyncEngine(object):
         :return: A dict of song id to link, for songs that exist.
         """
         songs = {song.id: song for song in self.songs_manager.get_all_objects(Song)}
-        links = {}
-        changed = []
-        for link in self.link_manager.get_all_objects(SongLink):
-            if link.song_id is None:
-                continue
-            song = songs.get(link.song_id)
-            if song is not None and song.create_date == link.song_created:
-                links[song.id] = link
-                if link.title != song.title:
-                    link.title = song.title
-                    changed.append(link)
-            else:
-                # Deleted here, or its id now belongs to a different song.
-                link.song_id = None
-                changed.append(link)
+        links, gone = self._match_links(songs)
+        changed = [link for link in links.values() if link.title != songs[link.song_id].title]
+        for link in changed:
+            link.title = songs[link.song_id].title
+        for link in gone:
+            link.song_id = None
+        changed += gone
         if changed:
             self.link_manager.save_objects(changed)
         new_links = [SongLink(song_id=song.id, song_created=song.create_date, uuid=str(uuid.uuid4()), title=song.title)
@@ -500,6 +548,25 @@ class SyncEngine(object):
             self.link_manager.save_objects(new_links)
             links.update((link.song_id, link) for link in new_links)
         return links
+
+    def _match_links(self, songs):
+        """
+        Pair the links with the local songs ``songs`` (a dict of song id to song), changing nothing.
+
+        :return: ``(links, gone)``: a dict of song id to link for the songs that have one, and the links whose song
+            was deleted here, or whose id now belongs to a different song, and which are not tombstones yet.
+        """
+        links = {}
+        gone = []
+        for link in self.link_manager.get_all_objects(SongLink):
+            if link.song_id is None:
+                continue
+            song = songs.get(link.song_id)
+            if song is not None and song.create_date == link.song_created:
+                links[song.id] = link
+            else:
+                gone.append(link)
+        return links, gone
 
     def _apply_remote(self, remote, links, by_uuid, report):
         title = remote.get('title', '')

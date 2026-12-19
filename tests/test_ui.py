@@ -26,6 +26,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from PyQt5 import QtWidgets
+
+from openlp.core.common.registry import Registry
+
 from songsync.lib.conflictdialog import ConflictDialog, render_rows
 from songsync.lib.reportdialog import SyncReportDialog, format_time
 from songsync.lib.restoredialog import RestoreDialog
@@ -310,6 +314,188 @@ def test_sync_songs_menu_reports_errors(MockedDBManager, settings, state):
 
     assert mocked_box.call_args.args[1] == 'offline'
     MockedReport.assert_not_called()
+
+
+# Checks when OpenLP starts and closes
+
+def make_plugin(settings, pending, event_loop=True):
+    """A plugin whose pending_changes() returns ``pending``, with OpenLP's event loop running or not."""
+    from songsync.songsyncplugin import SongSyncPlugin
+    with patch('songsync.songsyncplugin.DBManager'):
+        plugin = SongSyncPlugin()
+    plugin.pending_changes = MagicMock(return_value=pending)
+    Registry().get('application').is_event_loop_active = event_loop
+    return plugin
+
+
+def test_startup_offers_sync_of_server_changes(settings, state):
+    """When the server has changes, OpenLP asks at startup; Yes runs the usual sync"""
+    from songsync.songsyncplugin import PendingChanges
+    plugin = make_plugin(settings, PendingChanges(incoming=3))
+    with patch.object(QtWidgets.QMessageBox, 'question', return_value=QtWidgets.QMessageBox.Yes) as question, \
+            patch.object(plugin, 'on_sync_songs') as on_sync:
+        plugin.check_on_start()
+
+    plugin.pending_changes.assert_called_once_with(local=False)
+    assert '3 songs changed on other computers' in question.call_args.args[2]
+    on_sync.assert_called_once()
+
+
+def test_startup_sync_declined(settings, state):
+    """No leaves the library alone"""
+    from songsync.songsyncplugin import PendingChanges
+    plugin = make_plugin(settings, PendingChanges(server_changed=True))
+    with patch.object(QtWidgets.QMessageBox, 'question', return_value=QtWidgets.QMessageBox.No) as question, \
+            patch.object(plugin, 'on_sync_songs') as on_sync:
+        plugin.check_on_start()
+
+    assert 'not synced its songs yet' in question.call_args.args[2]
+    on_sync.assert_not_called()
+
+
+@pytest.mark.parametrize('cursor_server, expected', [('', 'This computer has not synced its songs yet.'),
+                                                     ('https://old.example.org',
+                                                      'The sync server was changed or reset since the last sync.')])
+def test_close_names_why_a_full_sync_is_needed(settings, state, cursor_server, expected):
+    """A computer that never synced is told so, rather than that its server changed"""
+    from songsync.songsyncplugin import PendingChanges
+    settings.setValue('songsync/cursor server', cursor_server)
+    plugin = make_plugin(settings, PendingChanges(server_changed=True))
+    with patch('songsync.songsyncplugin.ask_before_closing', return_value='skip') as ask:
+        plugin.check_on_close()
+
+    assert ask.call_args.args[1] == expected
+
+
+@pytest.mark.parametrize('enabled, pending', [(True, None), (False, 'incoming')])
+def test_startup_stays_quiet(settings, state, enabled, pending):
+    """Nothing is asked when nothing changed (or the server is out of reach), or when the check is off"""
+    from songsync.songsyncplugin import PendingChanges
+    settings.setValue('songsync/check on start', enabled)
+    plugin = make_plugin(settings, PendingChanges(incoming=1) if pending else PendingChanges())
+    with patch.object(QtWidgets.QMessageBox, 'question') as question:
+        plugin.check_on_start()
+
+    question.assert_not_called()
+
+
+def test_app_startup_checks_once_the_event_loop_runs(settings, state):
+    """app_startup() leaves the check to the event loop, so it does not hold up OpenLP's start"""
+    from songsync.songsyncplugin import PendingChanges
+    plugin = make_plugin(settings, PendingChanges())
+    with patch('songsync.songsyncplugin.QtCore.QTimer.singleShot') as single_shot:
+        plugin.app_startup()
+
+    single_shot.assert_called_once_with(0, plugin.check_on_start)
+
+
+@pytest.mark.parametrize('answer, keep_open, synced', [('sync', False, True), ('skip', False, False),
+                                                       ('cancel', True, False)])
+def test_close_offers_sync(settings, state, answer, keep_open, synced):
+    """With changes pending, closing asks: Sync syncs and closes, Don't Sync closes, Cancel keeps OpenLP open"""
+    from songsync.songsyncplugin import PendingChanges
+    plugin = make_plugin(settings, PendingChanges(incoming=1, outgoing=2))
+    with patch('songsync.songsyncplugin.ask_before_closing', return_value=answer) as ask, \
+            patch.object(plugin, 'sync_songs', return_value=SyncReport()) as sync_songs, \
+            patch.object(plugin, 'show_report') as show_report:
+        assert plugin.check_on_close() is not keep_open
+
+    assert ask.call_args.args[1] == '2 songs changed on this computer. 1 song changed on other computers.'
+    assert sync_songs.called is synced
+    show_report.assert_not_called()
+
+
+def test_close_sync_shows_conflicts(settings, state):
+    """A sync on closing that leaves conflicts shows the log, so they can be resolved before OpenLP closes"""
+    from songsync.songsyncplugin import PendingChanges
+    plugin = make_plugin(settings, PendingChanges(outgoing=1))
+    report = make_report()
+    with patch('songsync.songsyncplugin.ask_before_closing', return_value='sync'), \
+            patch.object(plugin, 'sync_songs', return_value=report), \
+            patch.object(plugin, 'show_report') as show_report:
+        assert plugin.check_on_close() is True
+
+    show_report.assert_called_once_with(report)
+
+
+def test_close_sync_failure_still_closes(settings, state):
+    """A failed sync on closing is reported, and OpenLP closes: the changes stay for the next sync"""
+    from songsync.songsyncplugin import PendingChanges
+    plugin = make_plugin(settings, PendingChanges(outgoing=1))
+    with patch('songsync.songsyncplugin.ask_before_closing', return_value='sync'), \
+            patch.object(plugin, 'sync_songs', side_effect=SyncError('offline')), \
+            patch('songsync.songsyncplugin.critical_error_message_box') as mocked_box:
+        assert plugin.check_on_close() is True
+
+    assert mocked_box.call_args.args[1].startswith('offline')
+
+
+@pytest.mark.parametrize('enabled, pending, event_loop', [(True, None, True), (False, 'outgoing', True),
+                                                          (True, 'outgoing', False)])
+def test_close_stays_quiet(settings, state, enabled, pending, event_loop):
+    """Closing asks nothing with nothing to sync, with the check off, or before OpenLP finished starting"""
+    from songsync.songsyncplugin import PendingChanges
+    settings.setValue('songsync/check on close', enabled)
+    plugin = make_plugin(settings, PendingChanges(outgoing=1) if pending else PendingChanges(), event_loop)
+    with patch('songsync.songsyncplugin.ask_before_closing') as ask:
+        assert plugin.check_on_close() is True
+
+    ask.assert_not_called()
+
+
+@pytest.mark.parametrize('button, expected', [(0, 'sync'), (1, 'skip'), (2, 'cancel')])
+def test_ask_before_closing(settings, button, expected):
+    """The question has Sync, Don't Sync and Cancel buttons, Sync first"""
+    from songsync.songsyncplugin import ask_before_closing
+
+    def click(box):
+        assert [b.text() for b in box.buttons() if box.buttonRole(b) != QtWidgets.QMessageBox.RejectRole] == \
+            ['&Sync', "&Don't Sync"]
+        assert box.defaultButton().text() == '&Sync'
+        if button == 2:
+            chosen = box.button(QtWidgets.QMessageBox.Cancel)
+        else:
+            (chosen,) = [b for b in box.buttons() if b.text() == ('&Sync', "&Don't Sync")[button]]
+        chosen.click()
+        return 0
+
+    with patch.object(QtWidgets.QMessageBox, 'exec', new=click):
+        assert ask_before_closing(None, 'Something changed.') == expected
+
+
+def test_close_watcher_cancels_close(settings):
+    """The close watcher ignores the close event when its callback says no, and lets it through otherwise"""
+    from songsync.songsyncplugin import CloseWatcher
+    window = QtWidgets.QWidget()
+    answer = MagicMock(return_value=False)
+    watcher = CloseWatcher(answer)
+    window.installEventFilter(watcher)
+    window.show()
+
+    assert window.close() is False
+    assert window.isVisible()
+    answer.return_value = True
+    assert window.close() is True
+    assert answer.call_count == 2
+
+
+@patch('songsync.songsyncplugin.DBManager')
+def test_close_watcher_follows_activation(MockedDBManager, settings, state):
+    """The close watcher is on the main window while the plugin is active, and taken off when it is not"""
+    from songsync.songsyncplugin import SongSyncPlugin
+    main_window = MagicMock()
+    Registry().register('main_window', main_window)
+    plugin = SongSyncPlugin()
+    plugin.sync_songs_action = MagicMock()
+    plugin.restore_songs_action = MagicMock()
+
+    plugin.initialise()
+    watcher = plugin.close_watcher
+    main_window.installEventFilter.assert_called_once_with(watcher)
+    plugin.finalise()
+
+    main_window.removeEventFilter.assert_called_once_with(watcher)
+    assert plugin.close_watcher is None
 
 
 # Deletions

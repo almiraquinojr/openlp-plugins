@@ -182,6 +182,7 @@ def test_plugin_init(MockedDBManager, settings, state):
     assert plugin.name == 'songsync'
     assert Registry().get('song_sync_plugin') is plugin
     assert plugin.status == PluginStatus.Inactive
+    assert not plugin.icon_path.isNull() and plugin.icon is plugin.icon_path
     assert settings.value('songsync/cursor') == 0
 
 

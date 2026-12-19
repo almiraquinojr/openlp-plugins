@@ -28,6 +28,7 @@ import logging
 import socket
 from datetime import datetime
 
+import qtawesome as qta
 
 from openlp.core.state import State
 from openlp.core.common.i18n import translate
@@ -88,7 +89,10 @@ class SongSyncPlugin(Plugin):
         self.manager = DBManager('songsync', init_schema)
         self.engine = None
         self.weight = -3
-        self.icon_path = UiIcons().music
+        # Not the music note: that is the Songs plugin's, and the two sit together in Settings and Manage Plugins.
+        # UiIcons() first, as it sets qtawesome's default colour from OpenLP's light or dark palette.
+        UiIcons()
+        self.icon_path = qta.icon('mdi.sync')
         self.icon = self.icon_path
         # The State name must match the Registry key, which RegistryBase derives from the class name
         # (SongSyncPlugin -> 'song_sync_plugin').

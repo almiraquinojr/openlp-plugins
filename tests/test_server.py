@@ -19,9 +19,11 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>. #
 ##########################################################################
 """
-Tests for the SongSync test server's server id.
+Tests for the SongSync test server.
 """
 import importlib.util
+import sqlite3
+import uuid
 from pathlib import Path
 
 APP_PATH = Path(__file__).resolve().parents[1] / 'server' / 'app.py'
@@ -61,3 +63,36 @@ def test_new_database_gets_new_server_id(monkeypatch, tmp_path):
     second = load_server(monkeypatch, tmp_path / 'b.sqlite').get('/health').get_json()['server_id']
 
     assert first != second
+
+
+def test_push_records_instance(monkeypatch, tmp_path):
+    """The pushing computer's name is kept with the song and the push, and returned in the changes feed"""
+    client = load_server(monkeypatch, tmp_path / 'songs.sqlite')
+    song_uuid = str(uuid.uuid4())
+    song = {'uuid': song_uuid, 'title': 'Amazing Grace', 'openlyrics': '<song/>', 'base_revision': None}
+
+    client.post('/api/songs/sync', json={'client': 'test', 'instance': 'Church', 'songs': [song]})
+    changes = client.get('/api/songs/changes?since=0').get_json()
+    page = client.get('/').get_data(as_text=True)
+
+    assert changes['songs'][0]['pushed_by'] == 'Church'
+    assert page.count('Church') == 2
+
+
+def test_old_database_gets_new_columns(monkeypatch, tmp_path):
+    """A database from before instance names gets the new columns and keeps its songs"""
+    db_path = tmp_path / 'songs.sqlite'
+    db = sqlite3.connect(db_path)
+    db.executescript("""
+        CREATE TABLE songs (uuid TEXT PRIMARY KEY, title TEXT NOT NULL, last_modified TEXT,
+                            openlyrics TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, received_at TEXT NOT NULL);
+        CREATE TABLE syncs (id INTEGER PRIMARY KEY AUTOINCREMENT, received_at TEXT NOT NULL, client TEXT,
+                            version TEXT, song_count INTEGER NOT NULL, created INTEGER NOT NULL,
+                            updated INTEGER NOT NULL, unchanged INTEGER NOT NULL, conflicts INTEGER NOT NULL);
+        INSERT INTO songs VALUES ('6f1c3e4e-0000-4000-8000-000000000001', 'Old', NULL, '<song/>', 1, 'then');
+    """)
+    db.close()
+
+    changes = load_server(monkeypatch, db_path).get('/api/songs/changes?since=0').get_json()
+
+    assert [(song['title'], song['pushed_by']) for song in changes['songs']] == [('Old', None)]

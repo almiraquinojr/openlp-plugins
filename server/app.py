@@ -51,11 +51,13 @@ CREATE TABLE IF NOT EXISTS songs (
     last_modified TEXT,
     openlyrics TEXT NOT NULL,
     revision INTEGER NOT NULL UNIQUE,
-    received_at TEXT NOT NULL
+    received_at TEXT NOT NULL,
+    pushed_by TEXT
 );
 CREATE TABLE IF NOT EXISTS syncs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     received_at TEXT NOT NULL,
+    instance TEXT,
     client TEXT,
     version TEXT,
     song_count INTEGER NOT NULL,
@@ -106,6 +108,10 @@ def init_db():
             db.execute('DROP TABLE IF EXISTS syncs')
             db.execute('DROP TABLE IF EXISTS meta')
         db.executescript(SCHEMA)
+        # Columns added after the first release of this server.
+        for table, column in (('songs', 'pushed_by'), ('syncs', 'instance')):
+            if column not in {row['name'] for row in db.execute(f'PRAGMA table_info({table})')}:
+                db.execute(f'ALTER TABLE {table} ADD COLUMN {column} TEXT')
         # Created once per database. A new database (or deleted volume) gets a new id, which tells clients that
         # this server no longer has what they sent before.
         db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('server_id', ?)", (str(uuid.uuid4()),))
@@ -160,7 +166,7 @@ def current_cursor(db):
 
 def song_json(row, with_lyrics=True):
     data = {'uuid': row['uuid'], 'title': row['title'], 'last_modified': row['last_modified'],
-            'revision': row['revision']}
+            'revision': row['revision'], 'pushed_by': row['pushed_by']}
     if with_lyrics:
         data['openlyrics'] = row['openlyrics']
     return data
@@ -195,6 +201,8 @@ def sync_songs():
         if problem:
             return error(400, f'songs[{index}]: {problem}')
     now = datetime.now(timezone.utc).isoformat(timespec='seconds')
+    # The name of the computer that pushed, as set in its SongSync settings.
+    instance = str(body.get('instance') or '')[:100] or None
     db = get_db()
     results = []
     counts = {'created': 0, 'updated': 0, 'unchanged': 0, 'conflict': 0}
@@ -216,19 +224,20 @@ def sync_songs():
             if status in ('created', 'updated'):
                 revision = next_revision
                 next_revision += 1
-                db.execute('INSERT INTO songs (uuid, title, last_modified, openlyrics, revision, received_at) '
-                           'VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(uuid) DO UPDATE SET title = excluded.title, '
-                           'last_modified = excluded.last_modified, openlyrics = excluded.openlyrics, '
-                           'revision = excluded.revision, received_at = excluded.received_at',
+                db.execute('INSERT INTO songs (uuid, title, last_modified, openlyrics, revision, received_at, '
+                           'pushed_by) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(uuid) DO UPDATE SET '
+                           'title = excluded.title, last_modified = excluded.last_modified, '
+                           'openlyrics = excluded.openlyrics, revision = excluded.revision, '
+                           'received_at = excluded.received_at, pushed_by = excluded.pushed_by',
                            (song_uuid, song['title'], song.get('last_modified'), song['openlyrics'], revision,
-                            now))
+                            now, instance))
             else:
                 revision = row['revision']
             results.append({'uuid': song_uuid, 'status': status, 'revision': revision})
-        db.execute('INSERT INTO syncs (received_at, client, version, song_count, created, updated, unchanged, '
-                   'conflicts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                   (now, str(body.get('client', ''))[:100], str(body.get('version', ''))[:50], len(body['songs']),
-                    counts['created'], counts['updated'], counts['unchanged'], counts['conflict']))
+        db.execute('INSERT INTO syncs (received_at, instance, client, version, song_count, created, updated, '
+                   'unchanged, conflicts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                   (now, instance, str(body.get('client', ''))[:100], str(body.get('version', ''))[:50],
+                    len(body['songs']), counts['created'], counts['updated'], counts['unchanged'], counts['conflict']))
         db.execute('COMMIT')
     except Exception:
         db.execute('ROLLBACK')
@@ -281,13 +290,15 @@ def index():
     syncs = db.execute('SELECT * FROM syncs ORDER BY id DESC LIMIT 10').fetchall()
     song_rows = ''.join(
         f'<tr><td>{html.escape(row["title"])}</td><td><code>{row["uuid"]}</code></td><td>{row["revision"]}</td>'
-        f'<td>{html.escape(row["last_modified"] or "")}</td><td>{html.escape(row["received_at"])}</td></tr>'
-        for row in songs) or '<tr><td colspan="5">No songs yet.</td></tr>'
+        f'<td>{html.escape(row["last_modified"] or "")}</td><td>{html.escape(row["pushed_by"] or "")}</td>'
+        f'<td>{html.escape(row["received_at"])}</td></tr>'
+        for row in songs) or '<tr><td colspan="6">No songs yet.</td></tr>'
     sync_rows = ''.join(
-        f'<tr><td>{html.escape(row["received_at"])}</td><td>{html.escape(row["client"] or "")} '
+        f'<tr><td>{html.escape(row["received_at"])}</td><td>{html.escape(row["instance"] or "")}</td>'
+        f'<td>{html.escape(row["client"] or "")} '
         f'{html.escape(row["version"] or "")}</td><td>{row["song_count"]}</td><td>{row["created"]}</td>'
         f'<td>{row["updated"]}</td><td>{row["unchanged"]}</td><td>{row["conflicts"]}</td></tr>'
-        for row in syncs) or '<tr><td colspan="7">No syncs yet.</td></tr>'
+        for row in syncs) or '<tr><td colspan="8">No syncs yet.</td></tr>'
     page = f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>SongSync test server</title>
 <style>body{{font-family:system-ui,sans-serif;margin:2rem;}}table{{border-collapse:collapse;margin-bottom:2rem;}}
@@ -295,10 +306,11 @@ td,th{{border:1px solid #ccc;padding:.3rem .6rem;text-align:left;}}th{{backgroun
 <body><h1>SongSync test server</h1>
 <p>Protocol v{PROTOCOL_VERSION} &middot; latest revision {current_cursor(db)}</p>
 <h2>Songs ({len(songs)})</h2>
-<table><tr><th>Title</th><th>UUID</th><th>Revision</th><th>Last modified</th><th>Received</th></tr>
+<table><tr><th>Title</th><th>UUID</th><th>Revision</th><th>Last modified</th><th>Pushed by</th><th>Received</th>
+</tr>
 {song_rows}</table>
 <h2>Recent pushes</h2>
-<table><tr><th>Received</th><th>Client</th><th>Songs</th><th>Created</th><th>Updated</th><th>Unchanged</th>
+<table><tr><th>Received</th><th>From</th><th>Client</th><th>Songs</th><th>Created</th><th>Updated</th><th>Unchanged</th>
 <th>Conflicts</th></tr>{sync_rows}</table></body></html>"""
     return Response(page, mimetype='text/html')
 

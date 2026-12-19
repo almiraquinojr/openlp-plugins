@@ -35,9 +35,10 @@ from openlp.plugins.songs.lib.db import Song, init_schema as init_songs_schema
 from openlp.plugins.songs.lib.openlyricsxml import OpenLyrics
 
 from songsync.lib.db import SongLink, init_schema as init_links_schema
-from songsync.lib.sync import (CHANGES_ENDPOINT, HEALTH_ENDPOINT, SYNC_ENDPOINT, SyncClient, SyncEngine, SyncError,
-                               song_to_payload)
-from songsync.songsyncplugin import SongSyncPlugin
+from songsync.lib.sync import (CHANGES_ENDPOINT, HEALTH_ENDPOINT, SYNC_ENDPOINT, Change, Choice, SyncClient,
+                               SyncEngine, SyncError, song_to_payload)
+from songsync.lib.settingstab import SongSyncTab
+from songsync.songsyncplugin import SongSyncPlugin, instance_name
 
 OPENLYRICS_PATH = Path(__file__).parent / 'resources' / 'openlyrics'
 
@@ -51,7 +52,7 @@ class FakeServer(object):
         self.revision = 0
         self.page_size = page_size
 
-    def push(self, songs):
+    def push(self, songs, instance=''):
         results = []
         for song in songs:
             stored = self.songs.get(song['uuid'])
@@ -65,7 +66,7 @@ class FakeServer(object):
                 status = 'conflict'
             if status in ('created', 'updated'):
                 self.revision += 1
-                stored = dict(song, revision=self.revision)
+                stored = dict(song, revision=self.revision, pushed_by=instance or None)
                 stored.pop('base_revision', None)
                 self.songs[song['uuid']] = stored
             results.append({'uuid': song['uuid'], 'status': status, 'revision': stored['revision']})
@@ -82,6 +83,19 @@ class FakeServer(object):
             since = page[-1]['revision']
 
 
+class FakeClient(object):
+    """What a :class:`SyncClient` does, talking to a :class:`FakeServer` under one computer's name."""
+    def __init__(self, server, instance):
+        self.server = server
+        self.instance = instance
+
+    def push(self, songs):
+        return self.server.push(songs, self.instance)
+
+    def changes(self, since):
+        return self.server.changes(since)
+
+
 class Instance(object):
     """One OpenLP install: its own songs database and SongSync link database."""
     def __init__(self, folder, name, server):
@@ -91,7 +105,9 @@ class Instance(object):
             self.links = DBManager('songsync', None,
                                    session=init_links_schema(f'sqlite:///{folder / name}-links.sqlite'))
         self.server = server
+        self.name = name
         self.cursor = 0
+        self.engine = SyncEngine(self.songs, self.links, FakeClient(server, name))
 
     def add_song(self, file_name):
         return OpenLyrics(self.songs).xml_to_song((OPENLYRICS_PATH / file_name).read_text(encoding='utf-8'))
@@ -105,9 +121,14 @@ class Instance(object):
         return sorted(song.title for song in self.songs.get_all_objects(Song))
 
     def sync(self):
-        report = SyncEngine(self.songs, self.links, self.server).run(self.cursor)
+        report = self.engine.run(self.cursor)
         self.cursor = report.cursor
         return report
+
+    def song(self):
+        """The only song in the library."""
+        (song,) = self.songs.get_all_objects(Song)
+        return song
 
 
 @pytest.fixture
@@ -231,6 +252,50 @@ def test_sync_songs_server_without_id(settings, state):
     assert settings.value('songsync/server id') == ''
 
 
+def test_instance_name_setting(settings, state):
+    """The instance name is the one set, trimmed"""
+    settings.setValue('songsync/instance name', '  Church ')
+
+    assert instance_name(settings) == 'Church'
+
+
+def test_instance_name_defaults_to_host_name(settings, state):
+    """With no name set, the computer's host name is used"""
+    with patch('songsync.songsyncplugin.socket.gethostname', return_value='DESKTOP-1'):
+        assert instance_name(settings) == 'DESKTOP-1'
+
+
+def test_sync_songs_pushes_under_instance_name(settings, state):
+    """The client is created with this computer's name"""
+    settings.setValue('songsync/instance name', 'Office')
+    with patch('songsync.songsyncplugin.SyncClient') as MockedClient:
+        MockedClient.return_value.server_info.return_value = ('id-1', 9)
+        _sync_with_client(settings)
+
+    assert MockedClient.call_args.args[3] == 'Office'
+
+
+def _sync_with_client(settings):
+    Registry().register('songs_manager', MagicMock())
+    settings.setValue('songsync/server url', 'https://songs.example.org')
+    with patch('songsync.songsyncplugin.DBManager'), patch('songsync.songsyncplugin.SyncEngine') as MockedEngine:
+        MockedEngine.return_value.run.return_value = MagicMock(cursor=0)
+        SongSyncPlugin().sync_songs()
+
+
+def test_settings_tab_saves_instance_name(settings, state):
+    """The settings tab loads and saves the instance name"""
+    settings.setValue('songsync/instance name', 'Home')
+    tab = SongSyncTab(None, 'SongSync')
+    tab.load()
+    assert tab.instance_name_edit.text() == 'Home'
+
+    tab.instance_name_edit.setText(' Church ')
+    tab.save()
+
+    assert settings.value('songsync/instance name') == 'Church'
+
+
 # HTTP client
 
 def test_song_to_payload():
@@ -257,7 +322,7 @@ def test_push_sends_songs_with_token():
     with patch('songsync.lib.sync.requests.request') as mocked_request:
         mocked_request.return_value.json.return_value = {'results': []}
 
-        result = SyncClient('https://songs.example.org/', ' secret ', '0.2.0').push([{'uuid': 'u'}])
+        result = SyncClient('https://songs.example.org/', ' secret ', '0.2.0', 'Church').push([{'uuid': 'u'}])
 
     assert result == {'results': []}
     method, url = mocked_request.call_args.args
@@ -265,6 +330,7 @@ def test_push_sends_songs_with_token():
     assert (method, url) == ('POST', 'https://songs.example.org' + SYNC_ENDPOINT)
     assert kwargs['headers']['Authorization'] == 'Bearer secret'
     assert kwargs['json']['songs'] == [{'uuid': 'u'}]
+    assert kwargs['json']['instance'] == 'Church'
 
 
 def test_changes_follows_pages():
@@ -331,10 +397,10 @@ def test_first_sync_pushes_everything_once(instance_a, server):
     first = instance_a.sync()
     second = instance_a.sync()
 
-    assert first.pushed_created == 2
+    assert first.count(Change.SENT_NEW) == 2
     assert len(server.songs) == 2
     assert len({link.uuid for link in instance_a.links.get_all_objects(SongLink)}) == 2
-    assert (second.pushed_created, second.pushed_updated, second.pulled_new, second.pulled_updated) == (0, 0, 0, 0)
+    assert second.entries == []
 
 
 def test_new_instance_receives_songs(instance_a, instance_b):
@@ -345,9 +411,10 @@ def test_new_instance_receives_songs(instance_a, instance_b):
 
     report = instance_b.sync()
 
-    assert report.pulled_new == 2
+    assert report.count(Change.RECEIVED_NEW) == 2
+    assert {entry.computer for entry in report.entries} == {'a'}
     assert instance_b.titles() == instance_a.titles()
-    assert instance_b.sync().pulled_new == 0
+    assert instance_b.sync().entries == []
 
 
 def test_same_local_ids_do_not_overwrite(instance_a, instance_b, server):
@@ -370,10 +437,10 @@ def test_edit_reaches_other_instance(instance_a, instance_b):
     instance_b.sync()
 
     instance_a.edit(song, 'Amazing Grace (edited)', datetime(2030, 1, 1))
-    assert instance_a.sync().pushed_updated == 1
+    assert instance_a.sync().count(Change.SENT_UPDATE) == 1
     report = instance_b.sync()
 
-    assert report.pulled_updated == 1
+    assert report.count(Change.RECEIVED_UPDATE) == 1
     assert instance_b.titles() == ['Amazing Grace (edited)']
 
 
@@ -392,38 +459,85 @@ def test_pulled_update_does_not_duplicate_authors(instance_a, instance_b):
     assert len(instance_b.songs.get_all_objects(Song)[0].authors_songs) == authors_before
 
 
-def test_conflict_newer_server_version_wins(instance_a, instance_b):
-    """When both installs edit a song, the later edit wins on both"""
-    song_a = instance_a.add_song('Amazing Grace.xml')
+def _make_conflict(instance_a, instance_b):
+    """A edits a song and syncs; B edits the same song and syncs. Returns B's report."""
+    instance_a.add_song('Amazing Grace.xml')
     instance_a.sync()
     instance_b.sync()
-    song_b = instance_b.songs.get_all_objects(Song)[0]
-
-    instance_b.edit(song_b, 'Edited on B', datetime(2030, 1, 1))
-    instance_a.edit(song_a, 'Edited on A later', datetime(2030, 1, 2))
+    instance_a.edit(instance_a.song(), 'Edited on A', datetime(2030, 1, 2))
+    instance_b.edit(instance_b.song(), 'Edited on B', datetime(2030, 1, 1))
     instance_a.sync()
-    report = instance_b.sync()
-
-    assert report.took_server == ['Edited on B']
-    assert instance_b.titles() == ['Edited on A later']
+    return instance_b.sync()
 
 
-def test_conflict_newer_local_version_kept(instance_a, instance_b):
-    """When the local edit is later, it is kept and replaces the server's version"""
-    song_a = instance_a.add_song('Amazing Grace.xml')
+def test_conflict_is_left_for_the_user(instance_a, instance_b, server):
+    """A song edited on both installs is neither replaced nor sent, and is found again by the next sync"""
+    report = _make_conflict(instance_a, instance_b)
+
+    (conflict,) = report.conflicts
+    assert (conflict.title, conflict.remote['title'], conflict.remote_computer) == ('Edited on B', 'Edited on A', 'a')
+    assert [(entry.kind, entry.computer) for entry in report.entries] == [(Change.CONFLICT, 'a')]
+    assert instance_b.titles() == ['Edited on B']
+    assert [song['title'] for song in server.songs.values()] == ['Edited on A']
+    assert report.cursor == conflict.remote['revision'] - 1
+    assert len(instance_b.sync().conflicts) == 1
+
+
+def test_resolve_keep_mine(instance_a, instance_b, server):
+    """Keeping this computer's version sends it to the server, and other installs receive it"""
+    report = _make_conflict(instance_a, instance_b)
+
+    result = instance_b.engine.resolve(report.conflicts[0], Choice.KEEP_MINE)
+
+    assert result.count(Change.SENT_UPDATE) == 1
+    assert [song['title'] for song in server.songs.values()] == ['Edited on B']
+    assert instance_b.sync().conflicts == []
+    assert instance_a.sync().count(Change.RECEIVED_UPDATE) == 1
+    assert instance_a.titles() == ['Edited on B']
+
+
+def test_resolve_keep_theirs(instance_a, instance_b, server):
+    """Keeping the other version replaces the local song and sends nothing"""
+    report = _make_conflict(instance_a, instance_b)
+
+    result = instance_b.engine.resolve(report.conflicts[0], Choice.KEEP_THEIRS)
+
+    assert [entry.kind for entry in result.entries] == [Change.RECEIVED_UPDATE]
+    assert instance_b.titles() == ['Edited on A']
+    assert instance_b.sync().entries == []
+    assert server.revision == 2
+
+
+def test_resolve_keep_both(instance_a, instance_b, server):
+    """Keeping both takes the other version and keeps this one as a new song named after this computer"""
+    report = _make_conflict(instance_a, instance_b)
+
+    result = instance_b.engine.resolve(report.conflicts[0], Choice.KEEP_BOTH)
     instance_a.sync()
-    instance_b.sync()
-    song_b = instance_b.songs.get_all_objects(Song)[0]
 
-    instance_a.edit(song_a, 'Edited on A', datetime(2030, 1, 1))
-    instance_b.edit(song_b, 'Edited on B later', datetime(2030, 1, 2))
-    instance_a.sync()
-    report = instance_b.sync()
+    assert result.count(Change.SENT_NEW) == 1
+    assert instance_b.titles() == instance_a.titles() == ['Edited on A', 'Edited on B (b)']
+    assert instance_b.sync().entries == []
+
+
+def test_resolve_when_server_changed_again(instance_a, instance_b, server):
+    """Keeping this computer's version fails cleanly when the server's copy changed after the sync"""
+    report = _make_conflict(instance_a, instance_b)
+    instance_a.edit(instance_a.song(), 'Edited on A again', datetime(2030, 1, 3))
     instance_a.sync()
 
-    assert report.kept_local == ['Edited on B later']
-    assert report.pushed_updated == 1
-    assert instance_a.titles() == instance_b.titles() == ['Edited on B later']
+    with pytest.raises(SyncError, match='changed on the server again'):
+        instance_b.engine.resolve(report.conflicts[0], Choice.KEEP_MINE)
+    assert [song['title'] for song in server.songs.values()] == ['Edited on A again']
+
+
+def test_resolve_deleted_song(instance_a, instance_b):
+    """A conflict whose song was deleted meanwhile cannot be resolved"""
+    report = _make_conflict(instance_a, instance_b)
+    instance_b.songs.delete_object(Song, instance_b.song().id)
+
+    with pytest.raises(SyncError, match='no longer in the song library'):
+        instance_b.engine.resolve(report.conflicts[0], Choice.KEEP_THEIRS)
 
 
 def test_push_conflict_is_reported(instance_a, server):
@@ -438,7 +552,7 @@ def test_push_conflict_is_reported(instance_a, server):
     with patch.object(server, 'changes', return_value=iter([])):
         report = instance_a.sync()
 
-    assert report.rejected == ['Edited']
+    assert [(entry.kind, entry.title) for entry in report.entries] == [(Change.RETRY, 'Edited')]
     assert instance_a.links.get_all_objects(SongLink)[0].server_revision == 1
 
 
@@ -452,7 +566,7 @@ def test_song_deleted_locally_stays_deleted(instance_a, instance_b):
     report = instance_a.sync()
     instance_a.sync()
 
-    assert report.pulled_new == 0
+    assert report.count(Change.RECEIVED_NEW) == 0
     assert instance_a.titles() == []
     assert [link.song_id for link in instance_a.links.get_all_objects(SongLink)] == [None]
     assert instance_b.titles() == ['Amazing Grace']
@@ -471,7 +585,7 @@ def test_reused_song_id_gets_new_uuid(instance_a, server):
     report = instance_a.sync()
 
     assert new_song.id == old_id
-    assert (report.pushed_created, report.pushed_updated) == (1, 0)
+    assert (report.count(Change.SENT_NEW), report.count(Change.SENT_UPDATE)) == (1, 0)
     assert sorted(s['title'] for s in server.songs.values()) == ['Amazing Grace', 'What A Friend We Have In Jesus']
 
 
@@ -500,6 +614,6 @@ def test_failed_update_leaves_song_untouched(instance_a, instance_b, server):
 
     report = instance_b.sync()
 
-    assert report.failed == ['Amazing Grace']
+    assert [(entry.kind, entry.title) for entry in report.entries] == [(Change.FAILED, 'Amazing Grace')]
     instance_b.songs.session.expire_all()
     assert instance_b.titles() == ['Amazing Grace']

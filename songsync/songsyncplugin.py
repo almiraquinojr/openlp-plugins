@@ -25,9 +25,9 @@ OpenLP 3.1+ loads it from ``<data folder>/contrib/plugins/songsync/``, so it wor
 without rebuilding OpenLP. It uses relative imports so the folder can live anywhere the loader finds it.
 """
 import logging
+import socket
 from datetime import datetime
 
-from PyQt5 import QtWidgets
 
 from openlp.core.state import State
 from openlp.core.common.i18n import translate
@@ -39,12 +39,14 @@ from openlp.core.lib.ui import create_action, critical_error_message_box
 from openlp.core.ui.icons import UiIcons
 
 from .lib.db import SongLink, init_schema
+from .lib.conflictdialog import ConflictDialog
+from .lib.reportdialog import SyncReportDialog
 from .lib.settingstab import SongSyncTab
 from .lib.sync import SyncClient, SyncEngine, SyncError
 
 log = logging.getLogger(__name__)
 
-__version__ = '0.2.0'
+__version__ = '0.3.0'
 
 # Settings.value() raises KeyError for unknown keys, and State calls set_status() (which reads
 # 'songsync/status') while the plugin is being constructed, so the defaults must exist before then.
@@ -52,6 +54,8 @@ __default_settings__ = {
     'songsync/status': PluginStatus.Inactive,
     'songsync/server url': '',
     'songsync/api token': '',
+    # This computer's name as shown on the server and to other computers (e.g. Church, Home). Empty: the host name.
+    'songsync/instance name': '',
     'songsync/last sync': '',
     # The server revision this install has pulled up to, and the server it belongs to.
     'songsync/cursor': 0,
@@ -67,6 +71,13 @@ __default_settings__ = {
 Settings.extend_default_settings(__default_settings__)
 
 
+def instance_name(settings):
+    """
+    The name this computer pushes under: the one set in the SongSync settings, or else the computer's host name.
+    """
+    return settings.value('songsync/instance name').strip() or socket.gethostname()
+
+
 class SongSyncPlugin(Plugin):
     """
     Pushes the song library to a SongSync server.
@@ -74,6 +85,7 @@ class SongSyncPlugin(Plugin):
     def __init__(self):
         super(SongSyncPlugin, self).__init__('songsync', settings_tab_class=SongSyncTab, version=__version__)
         self.manager = DBManager('songsync', init_schema)
+        self.engine = None
         self.weight = -3
         self.icon_path = UiIcons().music
         self.icon = self.icon_path
@@ -121,7 +133,8 @@ class SongSyncPlugin(Plugin):
         if songs_manager is None:
             raise SyncError(translate('SongSyncPlugin', 'The Songs plugin must be active to sync songs.'))
         server_url = self.settings.value('songsync/server url').strip().rstrip('/')
-        client = SyncClient(server_url, self.settings.value('songsync/api token'), self.version)
+        client = SyncClient(server_url, self.settings.value('songsync/api token'), self.version,
+                            instance_name(self.settings))
         server_id, server_revision = client.server_info()
         known_id = self.settings.value('songsync/server id')
         cursor = self.settings.value('songsync/cursor')
@@ -139,7 +152,8 @@ class SongSyncPlugin(Plugin):
                 link.server_revision = None
                 link.local_modified = None
             self.manager.save_objects(links)
-        engine = SyncEngine(songs_manager, self.manager, client)
+        # Kept for resolving this sync's conflicts afterwards.
+        self.engine = engine = SyncEngine(songs_manager, self.manager, client)
         try:
             report = engine.run(cursor)
         finally:
@@ -153,33 +167,30 @@ class SongSyncPlugin(Plugin):
 
     def on_sync_songs(self):
         """
-        Run a sync from the Tools menu and report the result.
+        Run a sync from the Tools menu, show the log, and let the user resolve any conflicts.
         """
         try:
             report = self.sync_songs()
         except SyncError as error:
             critical_error_message_box(translate('SongSyncPlugin', 'Sync Failed'), str(error))
             return
-        lines = [
-            translate('SongSyncPlugin', 'Received: {new} new, {updated} updated.').format(
-                new=report.pulled_new, updated=report.pulled_updated),
-            translate('SongSyncPlugin', 'Sent: {new} new, {updated} updated.').format(
-                new=report.pushed_created, updated=report.pushed_updated),
-        ]
-        if report.took_server:
-            lines.append(translate('SongSyncPlugin', 'Edited here and on the server; the newer server version '
-                                   'replaced: {titles}').format(titles=', '.join(report.took_server)))
-        if report.kept_local:
-            lines.append(translate('SongSyncPlugin', 'Edited here and on the server; your newer version was '
-                                   'kept: {titles}').format(titles=', '.join(report.kept_local)))
-        if report.rejected:
-            lines.append(translate('SongSyncPlugin', 'Changed on the server during the sync, will be retried '
-                                   'next time: {titles}').format(titles=', '.join(report.rejected)))
-        if report.failed:
-            lines.append(translate('SongSyncPlugin', 'Could not import: {titles}').format(
-                titles=', '.join(report.failed)))
-        QtWidgets.QMessageBox.information(self.main_window, translate('SongSyncPlugin', 'Sync Complete'),
-                                          '\n'.join(lines))
+        instance = instance_name(self.settings)
+        dialog = SyncReportDialog(self.main_window, report, self.settings.value('songsync/server url'), instance,
+                                  datetime.now())
+        dialog.exec()
+        if dialog.resolve_requested and report.conflicts:
+            self.resolve_conflicts(report.conflicts)
+
+    def resolve_conflicts(self, conflicts):
+        """
+        Show the conflict window for the conflicts of the last sync.
+        """
+        dialog = ConflictDialog(self.main_window, conflicts, self.engine.resolve, instance_name(self.settings))
+        try:
+            dialog.exec()
+        finally:
+            if dialog.resolved:
+                Registry().execute('songs_load_list')
 
     @staticmethod
     def about():

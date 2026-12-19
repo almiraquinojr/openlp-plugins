@@ -21,6 +21,8 @@
 """
 The settings tab for the SongSync community plugin.
 """
+import socket
+
 from PyQt5 import QtWidgets
 
 from openlp.core.common.i18n import translate
@@ -29,7 +31,7 @@ from openlp.core.lib.settingstab import SettingsTab
 
 class SongSyncTab(SettingsTab):
     """
-    Lets the user set the sync server URL and API token.
+    Lets the user set this computer's name, the sync server URL and the API token.
     """
     def setup_ui(self):
         self.setObjectName('SongSyncTab')
@@ -37,6 +39,15 @@ class SongSyncTab(SettingsTab):
         self.server_group_box = QtWidgets.QGroupBox(self.left_column)
         self.server_group_box.setObjectName('server_group_box')
         self.server_layout = QtWidgets.QFormLayout(self.server_group_box)
+        self.instance_name_label = QtWidgets.QLabel(self.server_group_box)
+        self.instance_name_edit = QtWidgets.QLineEdit(self.server_group_box)
+        self.instance_name_edit.setObjectName('instance_name_edit')
+        self.instance_name_edit.setMaxLength(100)
+        self.server_layout.addRow(self.instance_name_label, self.instance_name_edit)
+        self.instance_name_hint = QtWidgets.QLabel(self.server_group_box)
+        self.instance_name_hint.setObjectName('instance_name_hint')
+        self.instance_name_hint.setWordWrap(True)
+        self.server_layout.addRow('', self.instance_name_hint)
         self.server_url_label = QtWidgets.QLabel(self.server_group_box)
         self.server_url_edit = QtWidgets.QLineEdit(self.server_group_box)
         self.server_url_edit.setObjectName('server_url_edit')
@@ -56,17 +67,24 @@ class SongSyncTab(SettingsTab):
 
     def retranslate_ui(self):
         self.server_group_box.setTitle(translate('SongSyncPlugin.SongSyncTab', 'Sync Server'))
+        self.instance_name_label.setText(translate('SongSyncPlugin.SongSyncTab', 'This computer:'))
+        self.instance_name_edit.setPlaceholderText(socket.gethostname())
+        self.instance_name_hint.setText(translate('SongSyncPlugin.SongSyncTab',
+                                                  'A name such as Church, Home or Office. The server and other '
+                                                  'computers show it next to the songs this computer sends.'))
         self.server_url_label.setText(translate('SongSyncPlugin.SongSyncTab', 'Server URL:'))
         self.server_url_edit.setPlaceholderText('https://songs.example.org')
         self.api_token_label.setText(translate('SongSyncPlugin.SongSyncTab', 'API token:'))
         self.last_sync_label.setText(translate('SongSyncPlugin.SongSyncTab', 'Last sync:'))
 
     def load(self):
+        self.instance_name_edit.setText(self.settings.value('songsync/instance name'))
         self.server_url_edit.setText(self.settings.value('songsync/server url'))
         self.api_token_edit.setText(self.settings.value('songsync/api token'))
         last_sync = self.settings.value('songsync/last sync')
         self.last_sync_value.setText(last_sync or translate('SongSyncPlugin.SongSyncTab', 'Never'))
 
     def save(self):
+        self.settings.setValue('songsync/instance name', self.instance_name_edit.text().strip())
         self.settings.setValue('songsync/server url', self.server_url_edit.text().strip())
         self.settings.setValue('songsync/api token', self.api_token_edit.text().strip())

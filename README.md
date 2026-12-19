@@ -39,7 +39,8 @@ OpenLP looks for community plugins in `<OS data folder>/contrib/plugins/<name>/<
 
    You should end up with `...\contrib\plugins\songsync\songsyncplugin.py`.
 3. Start OpenLP, open *Settings > Manage Plugins*, select **SongSync** and set it to *Active*.
-4. In *Settings > Configure OpenLP > SongSync*, enter the server URL and API token.
+4. In *Settings > Configure OpenLP > SongSync*, enter a name for this computer (such as Church, Home or
+   Office; left empty, the computer's host name is used), the server URL and the API token.
 5. Run *Tools > Sync Songs*.
 
 ## Uninstall
@@ -55,13 +56,17 @@ OpenLP's configuration but are ignored.
    songs already here are updated in place.
 2. **Push.** Send the songs that are new here or edited since the last sync.
 
-The result dialog lists what was received and sent, and any conflicts.
+The result window lists every song received or sent, with the computer that changed it, filtered by the
+*All*, *Received*, *Sent* and *Conflicts* tabs. *Copy Log* copies the list as text.
 
 - **Identity.** Each song gets a UUID, stored in the plugin's own database
   (`<data folder>/songsync/songsync.sqlite`). OpenLP's song database is not altered. Songs with the same local
   id on two computers stay separate songs.
-- **Conflicts.** If a song was edited here and elsewhere since the last sync, the edit with the later
-  "last modified" time wins on every computer. The dialog names the songs this affected.
+- **Conflicts.** If a song was edited here and on another computer since the last sync, the sync leaves it
+  alone and does not send it. *Resolve Conflicts…* shows both versions side by side (changed lines in red and
+  green, unchanged verses folded) and lets you keep this computer's version, the other computer's, or both as
+  two separate songs (this computer's copy is named "Title (this computer's name)"). Each choice is applied on
+  the server straight away. *Decide Later* leaves the song as it is; the next sync shows the conflict again.
 - **Deleting.** A song deleted here stays deleted here, but is not deleted on the server or other computers.
 - **Changing server.** Pointing the plugin at a different server URL starts that server from scratch:
   everything is pulled and pushed again, keeping the same UUIDs. The same happens when the server at the same
@@ -82,17 +87,18 @@ oldest first. Repeat with the returned `cursor` while `more` is true.
 
 ```json
 {"songs": [{"uuid": "…", "title": "…", "last_modified": "2026-12-01T09:30:00", "openlyrics": "<song …>",
-            "revision": 7}],
+            "revision": 7, "pushed_by": "Church"}],
  "cursor": 7, "more": false}
 ```
 
 **Push:** `POST <server>/api/songs/sync`
 
 ```json
-{"client": "openlp-songsync", "version": "0.2.0", "protocol": 1,
+{"client": "openlp-songsync", "version": "0.3.0", "protocol": 1, "instance": "Church",
  "songs": [{"uuid": "…", "title": "…", "last_modified": "…", "openlyrics": "<song …>", "base_revision": 7}]}
 ```
 
+`instance` is the name of the pushing computer; the server keeps it with each song as `pushed_by`.
 `base_revision` is the server revision the edit is based on (`null` for a song the server has never seen).
 The server replies with one result per song: `created`, `updated` (base revision was current),
 `unchanged` (same content), or `conflict` (the server's copy changed since `base_revision`; nothing stored).
@@ -102,6 +108,7 @@ Every stored change gets a new, increasing revision number.
 
 - The API token is stored in plain text in OpenLP's settings (registry on Windows, ini file elsewhere).
 - The sync runs on the UI thread, so OpenLP pauses while it runs (each request times out after 30 s).
+- The plugin uses `qtawesome` for its icons, which OpenLP bundles.
 - The plugin uses relative imports and must stay a self-contained folder.
 - To test against a local server, see [server/README.md](server/README.md).
 

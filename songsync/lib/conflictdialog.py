@@ -32,7 +32,7 @@ from openlp.core.lib.ui import critical_error_message_box
 
 from .reportdialog import format_time
 from .songdiff import ADDED, CHANGED, REMOVED, compare_songs
-from .sync import Choice, SyncError
+from .sync import Choice, SyncError, copy_title
 
 DARK_COLORS = {
     'removed': ('#4a1f1f', '#ffe0dc'), 'added': ('#1d4027', '#dcf7e0'), 'empty': ('#1a1a1a', ''),
@@ -192,8 +192,8 @@ class ConflictDialog(QtWidgets.QDialog):
         self.both_radio.setText(translate('SongSyncPlugin.ConflictDialog', 'Both, as two separate songs'))
         self.both_radio.setToolTip(translate('SongSyncPlugin.ConflictDialog',
                                              'Keeps {other}\u2019s version under this title, and this computer\u2019s '
-                                             'as "{title} ({name})".').format(other=other, title=conflict.title,
-                                                                              name=self.instance))
+                                             'as "{title}".').format(
+            other=other, title=copy_title(conflict.title, self.instance, conflict.remote.get('title', ''))))
         # Never carry a choice over to another song.
         self.choice_group.setExclusive(False)
         for radio in (self.mine_radio, self.theirs_radio, self.both_radio):

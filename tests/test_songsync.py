@@ -36,7 +36,7 @@ from openlp.plugins.songs.lib.openlyricsxml import OpenLyrics
 
 from songsync.lib.db import SongLink, init_schema as init_links_schema
 from songsync.lib.sync import (CHANGES_ENDPOINT, HEALTH_ENDPOINT, SYNC_ENDPOINT, Change, Choice, SyncClient,
-                               SyncEngine, SyncError, song_to_payload)
+                               SyncEngine, SyncError, copy_title, song_to_payload)
 from songsync.lib.settingstab import SongSyncTab
 from songsync.songsyncplugin import SongSyncPlugin, instance_name
 
@@ -518,6 +518,30 @@ def test_resolve_keep_both(instance_a, instance_b, server):
     assert result.count(Change.SENT_NEW) == 1
     assert instance_b.titles() == instance_a.titles() == ['Edited on A', 'Edited on B (b)']
     assert instance_b.sync().entries == []
+
+
+@pytest.mark.parametrize('title, instance, other, expected', [
+    ('Amazing Grace', 'Church', 'Amazing Grace', 'Amazing Grace (Church)'),
+    ('What A Friend (Church)', 'Church', 'What A Friend', 'What A Friend (Church)'),
+    ('What A Friend (church) ', 'Church', 'Other', 'What A Friend (church)'),
+    ('Holy (Church)', 'Church', 'holy (church)', 'Holy (Church) (copy)'),
+    ('Holy', '', 'Holy!', 'Holy (copy)'),
+])
+def test_copy_title(title, instance, other, expected):
+    """The kept copy is named after this computer once, and never takes the other version's title"""
+    assert copy_title(title, instance, other) == expected
+
+
+def test_resolve_keep_both_title_already_named(instance_a, instance_b):
+    """A title that already ends with this computer's name is not given it twice"""
+    report = _make_conflict(instance_a, instance_b)
+    instance_b.edit(instance_b.song(), 'Edited (b)', datetime(2030, 1, 1))
+    report.conflicts[0].title = 'Edited (b)'
+    report.conflicts[0].local_xml = OpenLyrics(instance_b.songs).song_to_xml(instance_b.song())
+
+    instance_b.engine.resolve(report.conflicts[0], Choice.KEEP_BOTH)
+
+    assert instance_b.titles() == ['Edited (b)', 'Edited on A']
 
 
 def test_resolve_when_server_changed_again(instance_a, instance_b, server):

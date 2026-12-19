@@ -219,6 +219,7 @@ def test_conflict_dialog_shows_both_versions(settings):
     assert 'Church' in dialog.left_label.text() and 'Home' in dialog.right_label.text()
     assert dialog.theirs_radio.text() == 'Home\u2019s version'
     assert 'Amazing Grace!' in dialog.diff_browser.toPlainText()
+    assert '"Amazing Grace (Church)"' in dialog.both_radio.toolTip()
 
 
 def test_conflict_dialog_needs_a_choice(settings):

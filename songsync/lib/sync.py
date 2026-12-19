@@ -128,6 +128,25 @@ def parse_timestamp(value):
         return None
 
 
+def copy_title(title, instance, other_title=''):
+    """
+    The title for this computer's copy of a song when keeping both versions of a conflict: the title followed by
+    this computer's name in brackets, unless it already ends that way. "(copy)" is added when that still matches
+    the other version's title, so the two songs can be told apart.
+
+    :param str title: This computer's title for the song.
+    :param str instance: This computer's name ('' for none).
+    :param str other_title: The other version's title.
+    """
+    title = title.strip()
+    suffix = f'({instance.strip() or "copy"})'
+    if not title.casefold().endswith(suffix.casefold()):
+        title = f'{title} {suffix}'.strip()
+    if title.casefold() == other_title.strip().casefold():
+        title = f'{title} (copy)'
+    return title
+
+
 def song_to_payload(song, openlyrics, link):
     """
     Convert one song into the dictionary pushed to the server.
@@ -292,8 +311,7 @@ class SyncEngine(object):
         copy = self._import(conflict.local_xml)
         if copy is None:
             raise SyncError(f'Could not keep a copy of "{conflict.title}".')
-        suffix = self.client.instance or 'copy'
-        copy.title = f'{conflict.title} ({suffix})'
+        copy.title = copy_title(conflict.title, self.client.instance, conflict.remote.get('title', ''))
         self.songs_manager.save_object(copy)
         link = SongLink(song_id=copy.id, song_created=copy.create_date, uuid=str(uuid.uuid4()))
         self.link_manager.save_object(link)

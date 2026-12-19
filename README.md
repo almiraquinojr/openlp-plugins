@@ -65,7 +65,8 @@ The result window lists every song received or sent, with the computer that chan
 - **Conflicts.** If a song was edited here and on another computer since the last sync, the sync leaves it
   alone and does not send it. *Resolve Conflicts…* shows both versions side by side (changed lines in red and
   green, unchanged verses folded) and lets you keep this computer's version, the other computer's, or both as
-  two separate songs (this computer's copy is named "Title (this computer's name)"). Each choice is applied on
+  two separate songs (this computer's copy is named "Title (this computer's name)", unless the title already
+  ends that way). Each choice is applied on
   the server straight away. *Decide Later* leaves the song as it is; the next sync shows the conflict again.
 - **Deleting.** A song deleted here stays deleted here, but is not deleted on the server or other computers.
 - **Changing server.** Pointing the plugin at a different server URL starts that server from scratch:

@@ -167,16 +167,92 @@ server's port 8080 is not published, so nothing on the internet can reach it ove
   Set `SONGSYNC_OVERVIEW=off` in `.env` to switch it off.
 - **SSH:** keep key-only login (the default on Oracle's images) and install security updates
   (`sudo apt install unattended-upgrades`).
-- **Backups:** all songs are in one SQLite file. To copy it off the VM safely while the server runs:
-
-  ```bash
-  docker compose -f compose.prod.yaml exec songsync python -c "import sqlite3; sqlite3.connect('/data/songsync.sqlite').backup(sqlite3.connect('/data/backup.sqlite'))"
-  docker compose -f compose.prod.yaml cp songsync:/data/backup.sqlite ./songsync-backup.sqlite
-  ```
-
+- **Backups:** all songs are in one SQLite file. Back it up every night: see [Backups](#backups).
 - **Oracle may reclaim idle Always Free VMs**, and a sync server is idle most of the time. Check Oracle's current
   Always Free policy; upgrading the account to Pay As You Go, which still charges nothing for Always Free
   resources, is the usual way to avoid it.
+
+### Backups
+
+`backup.sh` makes a consistent copy of the database while the server runs, checks it, and keeps it gzipped in
+`~/songsync-backups/` on the VM, the newest 14. Set a bucket and it also uploads each copy to Oracle Cloud Object
+Storage, so the songs survive losing the VM. The VM signs in to Object Storage as itself (an *instance principal*),
+so no keys are stored on it, and it may only add backups: it cannot read, replace or delete them, so someone who
+breaks into the VM cannot destroy them either.
+
+| Variable                 | Default              | Purpose                                                        |
+|--------------------------|----------------------|----------------------------------------------------------------|
+| `SONGSYNC_BACKUP_BUCKET` | empty                | The Object Storage bucket to upload to. Empty: copies stay on the VM only. |
+| `SONGSYNC_BACKUP_KEEP`   | `14`                 | How many copies to keep on the VM.                             |
+| `SONGSYNC_BACKUP_DIR`    | `~/songsync-backups` | Where on the VM.                                               |
+
+They are read from the environment or from `.env`.
+
+**Set up the upload** (once, in the Oracle Cloud console):
+
+1. **Create the bucket.** *Storage > Buckets > Create Bucket*, name `songsync-backups`, *Standard* tier. Buckets
+   are private unless you change it; leave it that way. Note the compartment it is in. A gzipped backup is about 0.5 MB
+   per thousand songs, far inside the Always Free storage.
+2. **Delete old backups automatically.** In the bucket, *Lifecycle Policy Rules > Create Rule*: *Delete*, objects
+   older than 90 days. Object Storage needs a policy to do this for you: under *Identity & Security > Policies*,
+   create one in the same compartment with this statement, using your region's identifier (shown in the console's
+   region menu, such as `uk-london-1`):
+
+   ```text
+   Allow service objectstorage-<region identifier> to manage object-family in compartment <compartment>
+   ```
+
+3. **Let the VM sign in as itself.** *Identity & Security > Domains*, your domain (*Default*), *Dynamic groups >
+   Create dynamic group*: name `songsync-backup`, matching rule (the OCID is on the VM's instance page):
+
+   ```text
+   instance.id = '<the VM's OCID>'
+   ```
+
+4. **Let it add backups, and nothing else.** *Identity & Security > Policies > Create Policy*, in the bucket's
+   compartment:
+
+   ```text
+   Allow dynamic-group songsync-backup to manage objects in compartment <compartment> where all {target.bucket.name = 'songsync-backups', any {request.permission = 'OBJECT_CREATE', request.permission = 'OBJECT_INSPECT'}}
+   ```
+
+   For a bucket in the root compartment, write `in tenancy` instead of `in compartment <compartment>`.
+
+**Then on the VM:**
+
+```bash
+sudo apt install -y python3-venv
+python3 -m venv ~/oci-cli && ~/oci-cli/bin/pip install oci-cli
+OCI_CLI_AUTH=instance_principal ~/oci-cli/bin/oci os ns get    # prints your namespace: the sign-in works
+cd ~/openlp-syncsongs/server
+echo 'SONGSYNC_BACKUP_BUCKET=songsync-backups' >> .env
+./backup.sh                                                     # "saved ..." and "uploaded ..."
+```
+
+The new object should be in the bucket. A new policy can take a minute or two to apply. Then run it every night
+at 03:15 (UTC on Oracle's images): `crontab -e`, and add
+
+```text
+15 3 * * * $HOME/openlp-syncsongs/server/backup.sh >> $HOME/songsync-backups/backup.log 2>&1
+```
+
+Check `~/songsync-backups/backup.log` now and then: it ends with `uploaded ...` after every good night.
+
+**Restore** (this replaces every song on the server):
+
+```bash
+cd ~/openlp-syncsongs/server
+./restore.sh ~/songsync-backups/songsync-20261220-031500.sqlite.gz
+```
+
+It backs up the current database first, checks the backup, restores it and restarts the server. The restored
+database gets a new server ID, so every computer starts over on its next sync: it fetches the restored songs and
+sends its own again, keeping their UUIDs, so nothing is duplicated and songs changed since the backup come back
+from the computers that have them.
+
+To restore from the bucket, for example on a new VM: the VM cannot read the bucket, by design. Download the
+object in the console (the bucket's *Objects*, the backup's menu, *Download*), copy it over with
+`scp songsync-....sqlite.gz ubuntu@<public IP>:~/`, and run `./restore.sh ~/songsync-....sqlite.gz`.
 
 ### Update
 

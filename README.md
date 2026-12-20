@@ -66,7 +66,7 @@ them on the server and the other computers.
 | Setting | What it does |
 |---------|--------------|
 | **This computer** | The name the server and other computers show next to the songs this computer sends, such as Church, Home or Office. Left empty, the computer's host name is used. |
-| **Server URL** | The SongSync server, such as `https://songs.example.org`. |
+| **Server URL** | The SongSync server, such as `https://songs.example.org`. A plain `http://` address to a server outside this computer and the local network shows a warning: the token and the songs would cross the internet unencrypted. |
 | **API token** | Sent with every request except `/health`, as `Authorization: Bearer <token>`. |
 | **Status** | Whether the server is up and accepts the token, for the URL and token as typed (before they are saved). |
 | **Last sync** | When this computer last synced. |
@@ -157,6 +157,8 @@ which returns no songs.
 ```
 
 `instance` is the name of the pushing computer; the server keeps it with each song as `pushed_by`.
+The plugin pushes in batches of at most 200 songs and about 4 MB, so a large library stays under the server's
+10 MB limit on a request; each batch is recorded before the next is sent.
 A song sent as `{"uuid": "…", "deleted": true, "base_revision": 7}` (no lyrics) deletes it: the server marks it
 deleted under a new revision and keeps its last version. Pushing the song again against that revision restores
 it. `GET <server>/api/songs` lists every song with its `deleted` flag, and `GET <server>/api/songs/<uuid>`
@@ -169,6 +171,8 @@ Every stored change gets a new, increasing revision number.
 ## Notes
 
 - The API token is stored in plain text in OpenLP's settings (registry on Windows, ini file elsewhere).
+- A server may refuse requests for a while with HTTP 429 (too many requests, or too many with a wrong token).
+  The plugin reports the server's reason, as *Server not reachable* in the settings with the reason on hover.
 - Use an `https://` server URL for anything beyond a local test: over `http://` the token and the songs travel
   unencrypted. The server in this repository speaks plain HTTP itself; on the internet, run it behind Caddy as
   described in [server/README.md](server/README.md#on-the-internet).

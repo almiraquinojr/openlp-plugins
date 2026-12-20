@@ -10,6 +10,8 @@ services:
     environment:
       SONGSYNC_TOKEN: ${SONGSYNC_TOKEN:?set SONGSYNC_TOKEN in .env}
       SONGSYNC_OVERVIEW: ${SONGSYNC_OVERVIEW:-on}
+      # Caddy passes on the client's address, for the rate limits. Safe only because Caddy is the way in.
+      SONGSYNC_TRUST_PROXY: "1"
     # No "ports": the app is reachable only by Caddy, on the internal network. A published port would bypass the
     # VM's firewall and serve plain HTTP to the internet.
     volumes:

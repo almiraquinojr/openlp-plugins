@@ -30,10 +30,13 @@ it alone, and the user later chooses a version with :meth:`SyncEngine.resolve`.
 A song deleted here is deleted on the server too, when the server supports it (``deletions`` in ``/health``'s
 ``features``); the server keeps its last version, so :meth:`SyncEngine.restore` can bring it back everywhere.
 """
+import ipaddress
+import json
 import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
+from urllib.parse import urlsplit
 
 import requests
 
@@ -59,6 +62,55 @@ CHECK_TIMEOUT = 5
 # What SyncClient.check_status() finds.
 SERVER_ONLINE = 'online'
 SERVER_TOKEN_REJECTED = 'token rejected'
+# A push is sent in batches no larger than these, well under the server's 10 MB limit on a request.
+PUSH_MAX_SONGS = 200
+PUSH_MAX_BYTES = 4 * 1024 * 1024
+# Host names that only resolve on a local network.
+LOCAL_SUFFIXES = ('.local', '.lan', '.home', '.internal', '.home.arpa')
+
+
+def is_unencrypted_internet_url(url):
+    """
+    Whether ``url`` is plain ``http://`` to a host that is not this computer or on the local network, so the API
+    token and the songs would cross the internet unencrypted.
+    """
+    parts = urlsplit(url.strip())
+    if parts.scheme.lower() != 'http' or not parts.hostname:
+        return False
+    host = parts.hostname.lower()
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        # A name without dots (a computer on the network) or with a local suffix is local.
+        return host != 'localhost' and '.' in host and not host.endswith(LOCAL_SUFFIXES)
+    # Private, loopback, link-local and shared (carrier-grade NAT, VPN) addresses are not global.
+    return address.is_global
+
+
+def server_error(response):
+    """The ``error`` message of a server's JSON reply, or its HTTP status when it has none."""
+    try:
+        message = response.json().get('error')
+    except (ValueError, AttributeError):
+        message = None
+    return message if isinstance(message, str) and message else f'HTTP {response.status_code}'
+
+
+def push_batches(payloads, max_songs=PUSH_MAX_SONGS, max_bytes=PUSH_MAX_BYTES):
+    """
+    Split song payloads into batches of at most ``max_songs`` songs and about ``max_bytes`` of JSON. A song larger
+    than ``max_bytes`` goes in a batch of its own.
+    """
+    batch, size = [], 0
+    for payload in payloads:
+        payload_size = len(json.dumps(payload).encode('utf-8'))
+        if batch and (len(batch) >= max_songs or size + payload_size > max_bytes):
+            yield batch
+            batch, size = [], 0
+        batch.append(payload)
+        size += payload_size
+    if batch:
+        yield batch
 
 
 class SyncError(Exception):
@@ -244,6 +296,10 @@ class SyncClient(object):
             response.raise_for_status()
         except requests.exceptions.RequestException as error:
             log.exception('SongSync request failed')
+            if getattr(error.response, 'status_code', None) == 429:
+                # Too many requests, or too many with a wrong API token: the server says which, and for how long.
+                raise SyncError(f'The server at {self.server_url} is refusing requests for now: '
+                                f'{server_error(error.response)}') from error
             raise SyncError(f'Could not sync with {self.server_url}: {error}') from error
         if raw:
             return response.text
@@ -696,8 +752,15 @@ class SyncEngine(object):
         if not pairs:
             return
         by_uuid = {link.uuid: (song, link) for song, link in pairs}
-        reply = self.client.push([deletion_payload(link) if song is None else
-                                  song_to_payload(song, self.openlyrics, link) for song, link in pairs])
+        payloads = [deletion_payload(link) if song is None else song_to_payload(song, self.openlyrics, link)
+                    for song, link in pairs]
+        # In batches, so a large library stays under the server's request size limit. Each batch's outcome is
+        # saved before the next is sent, so a failed batch leaves the earlier ones recorded.
+        for batch in push_batches(payloads):
+            self._record_push(self.client.push(batch), by_uuid, report)
+
+    def _record_push(self, reply, by_uuid, report):
+        """Save and log the server's result for each song of one pushed batch."""
         for result in reply.get('results', []):
             song, link = by_uuid.get(result.get('uuid'), (None, None))
             if link is None:

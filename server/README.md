@@ -44,12 +44,30 @@ $env:SONGSYNC_DB = "$PWD\songsync.sqlite"; $env:SONGSYNC_TOKEN = 'dev-token'; $e
 | `SONGSYNC_TOKEN`         | empty                   | The API token. Required, and at least 32 characters, unless `SONGSYNC_LOCAL_TESTING` is `1`. |
 | `SONGSYNC_LOCAL_TESTING` | empty                   | `1` allows an empty token (every request accepted) or a short one. Only for a server the internet cannot reach. |
 | `SONGSYNC_OVERVIEW`      | `on`                    | `off` hides the overview page at `/`.                       |
+| `SONGSYNC_TRUST_PROXY`   | empty                   | `1` counts clients by the address in `X-Forwarded-For`, for the rate limits. Only behind a proxy that is the only way in (as in `compose.prod.yaml`): otherwise clients could fake it. |
 | `SONGSYNC_DB`            | `/data/songsync.sqlite` | The SQLite database file.                                   |
 
 Without a token, or with one shorter than 32 characters, the server refuses to start (unless
 `SONGSYNC_LOCAL_TESTING=1`) and says why in its log.
 
-A push larger than 50 MB is refused.
+A request larger than 10 MB is refused (HTTP 413). The plugin pushes in batches of about 4 MB at most, so this
+only matters for plugin versions from before batching, which send a whole library at once: update the plugin on
+every computer before updating a server that holds a large library.
+
+### Rate limits
+
+Counted per client address, in memory (a restart clears them), with HTTP 429 and a `Retry-After` header:
+
+- **Wrong tokens:** after 20 requests with a wrong API token within 15 minutes, the address is refused for the
+  rest of those 15 minutes, even with the right token, so guessing learns nothing. `/health` still answers. A
+  request with the right token clears the count, so typing mistakes do not add up. Requests without a token,
+  such as a browser's first visit to the overview page, do not count.
+- **Floods:** more than 600 requests a minute from one address are refused. A sync of a large library takes a
+  few dozen.
+
+Computers behind one internet connection share an address, so a computer with a wrong token can lock the others
+out for up to 15 minutes. Fix its token, and they get in again once the window has passed.
+
 
 ## Endpoints
 
@@ -144,6 +162,7 @@ server's port 8080 is not published, so nothing on the internet can reach it ove
 - **The token is the only key.** Anyone with it can read and change every song. Keep `.env` private and send the
   token to the other computers by a private channel. If it leaks, set a new one in `.env`, run
   `docker compose -f compose.prod.yaml up -d`, and enter it on every computer.
+- **Rate limits** slow down token guessing and request floods: see [Rate limits](#rate-limits).
 - **The overview page** at `https://<your domain>/` asks for a login (any user name, the token as the password).
   Set `SONGSYNC_OVERVIEW=off` in `.env` to switch it off.
 - **SSH:** keep key-only login (the default on Oracle's images) and install security updates

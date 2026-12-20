@@ -39,7 +39,7 @@ from openlp.plugins.songs.lib.openlyricsxml import OpenLyrics
 from songsync.lib.db import SongLink, init_schema as init_links_schema
 from songsync.lib.sync import (CHANGES_ENDPOINT, CHECK_TIMEOUT, HEALTH_ENDPOINT, REQUEST_TIMEOUT, SERVER_ONLINE,
                                SERVER_TOKEN_REJECTED, SYNC_ENDPOINT, Change, Choice, Pending, SyncClient, SyncEngine,
-                               SyncError, copy_title, song_to_payload)
+                               SyncError, copy_title, is_unencrypted_internet_url, push_batches, song_to_payload)
 from songsync.lib.settingstab import (STATUS_CHECKING, STATUS_ICONS, STATUS_NOT_SET, STATUS_OFFLINE, STATUS_ONLINE,
                                       STATUS_TOKEN_REJECTED, SongSyncTab)
 from songsync.songsyncplugin import PendingChanges, SongSyncPlugin, instance_name
@@ -1180,3 +1180,100 @@ def test_pending_counts_restore_of_song_deleted_here(instance_a, instance_b, ser
     pending = instance_b.engine.pending(instance_b.cursor)
 
     assert (pending.incoming, pending.outgoing) == (1, 0)
+
+
+# Plain HTTP warning
+
+@pytest.mark.parametrize('url, unencrypted', [
+    ('http://songs.example.org', True),
+    ('HTTP://songs.example.org:8080/', True),
+    ('http://93.184.216.34:8080', True),
+    ('http://100.101.102.103', False),
+    ('https://songs.example.org', False),
+    ('http://localhost:8080', False),
+    ('http://127.0.0.1:8080', False),
+    ('http://[::1]:8080', False),
+    ('http://192.168.1.20:8080', False),
+    ('http://10.0.0.5', False),
+    ('http://172.16.4.2', False),
+    ('http://church-pc:8080', False),
+    ('http://church-pc.local:8080', False),
+    ('', False),
+    ('songs.example.org', False)])
+def test_is_unencrypted_internet_url(url, unencrypted):
+    """Only plain http:// to a host outside this computer and the local network is flagged"""
+    assert is_unencrypted_internet_url(url) is unencrypted
+
+
+def test_settings_tab_warns_about_plain_http(settings, state):
+    """The settings show a warning while the URL is http:// to a server on the internet"""
+    settings.setValue('songsync/server url', 'http://songs.example.org')
+    tab = SongSyncTab(None, 'SongSync')
+    tab.load()
+    assert not tab.unencrypted_warning.isHidden()
+
+    tab.server_url_edit.setText('https://songs.example.org')
+    assert tab.unencrypted_warning.isHidden()
+
+    tab.server_url_edit.setText('http://192.168.1.20:8080')
+    assert tab.unencrypted_warning.isHidden()
+
+
+# Rate limits
+
+def test_rate_limited_reply_names_the_reason():
+    """A 429 from the server is reported with the server's own explanation"""
+    response = requests.Response()
+    response.status_code = 429
+    response._content = b'{"error": "too many attempts with a wrong API token, try again later"}'
+    with patch('songsync.lib.sync.requests.request') as mocked_request:
+        mocked_request.return_value.raise_for_status.side_effect = requests.HTTPError(response=response)
+        with pytest.raises(SyncError, match='refusing requests for now: too many attempts with a wrong API token'):
+            SyncClient('https://songs.example.org', 'secret', '0.2.0').push([])
+
+
+# Push batches
+
+def test_push_batches_by_count_and_size():
+    """Batches hold at most max_songs songs and about max_bytes of JSON; a larger song goes alone"""
+    small, big = {'x': 'a' * 10}, {'x': 'b' * 100}
+
+    assert [len(batch) for batch in push_batches([small] * 5, max_songs=2)] == [2, 2, 1]
+    assert list(push_batches([small, small, big, small], max_bytes=60)) == [[small, small], [big], [small]]
+    assert list(push_batches([])) == []
+
+
+def test_sync_pushes_in_batches(instance_a, server):
+    """A library larger than one batch is pushed in several requests, and every song arrives"""
+    instance_a.add_song('Amazing Grace.xml')
+    instance_a.add_song('What a friend we have in Jesus.xml')
+    with patch('songsync.lib.sync.push_batches', lambda payloads: push_batches(payloads, max_songs=1)), \
+            patch.object(instance_a.engine.client, 'push', wraps=instance_a.engine.client.push) as spied_push:
+        report = instance_a.sync()
+
+    assert spied_push.call_count == 2
+    assert report.count(Change.SENT_NEW) == 2
+    assert len(server.songs) == 2
+
+
+def test_failed_batch_keeps_earlier_batches(instance_a, server):
+    """When a later batch fails, the songs of earlier batches stay recorded as sent"""
+    instance_a.add_song('Amazing Grace.xml')
+    instance_a.add_song('What a friend we have in Jesus.xml')
+    real_push = instance_a.engine.client.push
+    calls = []
+
+    def push(songs):
+        calls.append(songs)
+        if len(calls) > 1:
+            raise SyncError('offline')
+        return real_push(songs)
+
+    with patch('songsync.lib.sync.push_batches', lambda payloads: push_batches(payloads, max_songs=1)), \
+            patch.object(instance_a.engine.client, 'push', side_effect=push):
+        with pytest.raises(SyncError):
+            instance_a.sync()
+
+    sent = [link for link in instance_a.links.get_all_objects(SongLink) if link.server_revision]
+    assert len(server.songs) == 1
+    assert len(sent) == 1

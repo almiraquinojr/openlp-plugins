@@ -21,18 +21,29 @@
 """
 Tests for the SongSync test server.
 """
+import base64
 import importlib.util
 import sqlite3
 import uuid
 from pathlib import Path
 
+import pytest
+
 APP_PATH = Path(__file__).resolve().parents[1] / 'server' / 'app.py'
 
 
-def load_server(monkeypatch, db_path):
+STRONG_TOKEN = 'k' * 32
+
+
+def load_server(monkeypatch, db_path, token='', local_testing=True, overview=None):
     """Import a fresh copy of server/app.py using the database at ``db_path``."""
     monkeypatch.setenv('SONGSYNC_DB', str(db_path))
-    monkeypatch.setenv('SONGSYNC_TOKEN', '')
+    monkeypatch.setenv('SONGSYNC_TOKEN', token)
+    monkeypatch.setenv('SONGSYNC_LOCAL_TESTING', '1' if local_testing else '')
+    if overview is None:
+        monkeypatch.delenv('SONGSYNC_OVERVIEW', raising=False)
+    else:
+        monkeypatch.setenv('SONGSYNC_OVERVIEW', overview)
     spec = importlib.util.spec_from_file_location('songsync_server_app', APP_PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -166,3 +177,66 @@ def test_deletion_needs_no_lyrics_but_a_song_does(monkeypatch, tmp_path):
     odd = client.post('/api/songs/sync', json={'songs': [{'uuid': song_uuid, 'deleted': 'yes'}]})
 
     assert bad.status_code == odd.status_code == 400
+
+
+def basic_auth(password, user='admin'):
+    return {'Authorization': 'Basic ' + base64.b64encode(f'{user}:{password}'.encode()).decode()}
+
+
+def test_refuses_to_start_without_token(monkeypatch, tmp_path):
+    """Outside local testing, a server with no token would accept anyone: it does not start"""
+    with pytest.raises(SystemExit, match='SONGSYNC_TOKEN is not set'):
+        load_server(monkeypatch, tmp_path / 's.sqlite', local_testing=False)
+
+
+def test_refuses_to_start_with_short_token(monkeypatch, tmp_path):
+    """Outside local testing, a token short enough to guess is refused"""
+    with pytest.raises(SystemExit, match='shorter than 32'):
+        load_server(monkeypatch, tmp_path / 's.sqlite', token='dev-token', local_testing=False)
+
+
+def test_local_testing_allows_short_token(monkeypatch, tmp_path):
+    """SONGSYNC_LOCAL_TESTING=1 keeps the short token of the local compose file working"""
+    client = load_server(monkeypatch, tmp_path / 's.sqlite', token='dev-token')
+
+    assert client.get('/api/songs', headers={'Authorization': 'Bearer dev-token'}).status_code == 200
+
+
+def test_strong_token_guards_api(monkeypatch, tmp_path):
+    """With a strong token the server starts, and the API needs that token"""
+    client = load_server(monkeypatch, tmp_path / 's.sqlite', token=STRONG_TOKEN, local_testing=False)
+
+    assert client.get('/api/songs').status_code == 401
+    assert client.get('/api/songs', headers={'Authorization': 'Bearer wrong'}).status_code == 401
+    assert client.get('/api/songs', headers={'Authorization': f'Bearer {STRONG_TOKEN}'}).status_code == 200
+    assert client.get('/health').status_code == 200
+
+
+def test_overview_asks_for_login(monkeypatch, tmp_path):
+    """With a token set, the overview page makes the browser ask for a login and shows no songs"""
+    client = load_server(monkeypatch, tmp_path / 's.sqlite', token=STRONG_TOKEN, local_testing=False)
+    song = {'uuid': str(uuid.uuid4()), 'title': 'Amazing Grace', 'openlyrics': '<song/>', 'base_revision': None}
+    client.post('/api/songs/sync', json={'songs': [song]}, headers={'Authorization': f'Bearer {STRONG_TOKEN}'})
+
+    reply = client.get('/')
+
+    assert reply.status_code == 401
+    assert reply.headers['WWW-Authenticate'].startswith('Basic ')
+    assert 'Amazing Grace' not in reply.get_data(as_text=True)
+    assert client.get('/', headers=basic_auth('wrong')).status_code == 401
+
+
+def test_overview_accepts_token_as_password(monkeypatch, tmp_path):
+    """The token is the login password (any user name), or a bearer token"""
+    client = load_server(monkeypatch, tmp_path / 's.sqlite', token=STRONG_TOKEN, local_testing=False)
+
+    assert client.get('/', headers=basic_auth(STRONG_TOKEN)).status_code == 200
+    assert client.get('/', headers=basic_auth(STRONG_TOKEN, user='')).status_code == 200
+    assert client.get('/', headers={'Authorization': f'Bearer {STRONG_TOKEN}'}).status_code == 200
+
+
+def test_overview_can_be_turned_off(monkeypatch, tmp_path):
+    """SONGSYNC_OVERVIEW=off hides the page, even from someone with the token"""
+    client = load_server(monkeypatch, tmp_path / 's.sqlite', token=STRONG_TOKEN, local_testing=False, overview='off')
+
+    assert client.get('/', headers=basic_auth(STRONG_TOKEN)).status_code == 404

@@ -1,0 +1,38 @@
+# SongSync server on the internet: the app behind Caddy, which serves HTTPS.
+# Settings come from .env in this folder (copy .env.example). Start with:
+#   docker compose -f compose.prod.yaml up -d --build
+name: songsync
+
+services:
+  songsync:
+    build: .
+    image: songsync-server
+    environment:
+      SONGSYNC_TOKEN: ${SONGSYNC_TOKEN:?set SONGSYNC_TOKEN in .env}
+      SONGSYNC_OVERVIEW: ${SONGSYNC_OVERVIEW:-on}
+    # No "ports": the app is reachable only by Caddy, on the internal network. A published port would bypass the
+    # VM's firewall and serve plain HTTP to the internet.
+    volumes:
+      - songsync-data:/data
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2
+    environment:
+      SONGSYNC_DOMAIN: ${SONGSYNC_DOMAIN:?set SONGSYNC_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - songsync
+    restart: unless-stopped
+
+volumes:
+  songsync-data:
+  caddy-data:
+  caddy-config:

@@ -25,8 +25,10 @@ Songs are identified by a UUID the client assigns. Every stored change gets a ne
 number, which clients use to fetch what changed since their last sync (``/api/songs/changes``) and to detect
 conflicting edits (``base_revision`` on push). Each database gets a random ``server_id`` when it is created;
 ``/health`` reports it with the latest revision, so a client notices when the server it syncs with was reset or
-replaced. It is meant for
-local testing only.
+replaced.
+
+Outside local testing (``SONGSYNC_LOCAL_TESTING=1``) it refuses to start without a strong ``SONGSYNC_TOKEN``. On
+the internet, run it behind an HTTPS reverse proxy (``compose.prod.yaml``): it speaks plain HTTP itself.
 """
 import hmac
 import html
@@ -39,6 +41,12 @@ from flask import Flask, Response, g, jsonify, request
 
 DB_PATH = os.environ.get('SONGSYNC_DB', '/data/songsync.sqlite')
 API_TOKEN = os.environ.get('SONGSYNC_TOKEN', '')
+# '1' allows an empty or short token, for a server only reachable from this computer or the local network.
+LOCAL_TESTING = os.environ.get('SONGSYNC_LOCAL_TESTING', '') == '1'
+# 'off' hides the HTML overview page (404).
+OVERVIEW_ENABLED = os.environ.get('SONGSYNC_OVERVIEW', 'on').lower() != 'off'
+# A token of 32 random characters or more cannot be guessed by trying, even without rate limiting.
+MIN_TOKEN_LENGTH = 32
 MAX_BODY_BYTES = 50 * 1024 * 1024
 DEFAULT_CHANGES_LIMIT = 200
 MAX_CHANGES_LIMIT = 1000
@@ -128,12 +136,37 @@ def error(status, message):
     return jsonify({'error': message}), status
 
 
+def check_token_config():
+    """Refuse to start with no token, or one short enough to guess, unless set up for local testing."""
+    if LOCAL_TESTING:
+        return
+    if not API_TOKEN:
+        raise SystemExit('SONGSYNC_TOKEN is not set: without it anyone could read and change the songs. Set it to '
+                         f'a random value of at least {MIN_TOKEN_LENGTH} characters, or set '
+                         'SONGSYNC_LOCAL_TESTING=1 for a server that is not reachable from the internet.')
+    if len(API_TOKEN) < MIN_TOKEN_LENGTH:
+        raise SystemExit(f'SONGSYNC_TOKEN is shorter than {MIN_TOKEN_LENGTH} characters, short enough to guess. Use '
+                         'a random value, such as the output of: openssl rand -base64 32')
+
+
+def token_matches(token):
+    return hmac.compare_digest(token.encode(), API_TOKEN.encode())
+
+
 def is_authorised():
     if not API_TOKEN:
         return True
     header = request.headers.get('Authorization', '')
     scheme, _, token = header.partition(' ')
-    return scheme.lower() == 'bearer' and hmac.compare_digest(token.encode(), API_TOKEN.encode())
+    return scheme.lower() == 'bearer' and token_matches(token)
+
+
+def is_authorised_in_browser():
+    """The API token as a bearer token, or as the password of a browser login (any user name)."""
+    if is_authorised():
+        return True
+    auth = request.authorization
+    return auth is not None and auth.type == 'basic' and token_matches(auth.password or '')
 
 
 def normalise_uuid(value):
@@ -316,6 +349,12 @@ def get_song(song_uuid):
 
 @app.get('/')
 def index():
+    if not OVERVIEW_ENABLED:
+        return error(404, 'not found')
+    if not is_authorised_in_browser():
+        # Makes the browser ask for a login. The password is the API token; the user name is ignored.
+        return Response('Log in with the SongSync API token as the password.', 401,
+                        {'WWW-Authenticate': 'Basic realm="SongSync", charset="UTF-8"'}, mimetype='text/plain')
     db = get_db()
     songs = db.execute('SELECT * FROM songs ORDER BY title').fetchall()
     syncs = db.execute('SELECT * FROM syncs ORDER BY id DESC LIMIT 10').fetchall()
@@ -349,4 +388,5 @@ tr.deleted td{{color:#666;}}</style></head>
     return Response(page, mimetype='text/html')
 
 
+check_token_config()
 SERVER_ID = init_db()

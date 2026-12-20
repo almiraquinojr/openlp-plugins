@@ -3,7 +3,7 @@
 | Folder      | What it is                                                     |
 |-------------|----------------------------------------------------------------|
 | `songsync/` | The plugin. This folder is what gets copied into OpenLP.        |
-| `server/`   | A Docker test server implementing the sync protocol.           |
+| `server/`   | A Docker server implementing the sync protocol, for local tests or the internet. |
 | `tests/`    | Tests, run against an OpenLP 3.1.x checkout.                   |
 
 Keeps OpenLP song libraries on several computers in step through a SongSync server. Songs travel as
@@ -16,7 +16,7 @@ It installs next to an official OpenLP build: you copy a folder, nothing in Open
 - The Songs plugin enabled.
 - Uses only packages bundled with OpenLP (PyQt5, requests, SQLAlchemy, lxml, qtawesome) – nothing to
   `pip install`.
-- A SongSync server: the [test server](server/README.md) in this repository, or any server that implements the
+- A SongSync server: the [server](server/README.md) in this repository, or any server that implements the
   [protocol](#server-protocol-v1) below.
 
 ## Install
@@ -170,8 +170,8 @@ Every stored change gets a new, increasing revision number.
 
 - The API token is stored in plain text in OpenLP's settings (registry on Windows, ini file elsewhere).
 - Use an `https://` server URL for anything beyond a local test: over `http://` the token and the songs travel
-  unencrypted. The test server speaks plain HTTP only; put it behind a TLS reverse proxy to use it over the
-  internet.
+  unencrypted. The server in this repository speaks plain HTTP itself; on the internet, run it behind Caddy as
+  described in [server/README.md](server/README.md#on-the-internet).
 - The sync runs on the UI thread, so OpenLP pauses while it runs (each request times out after 30 s; the checks when
   OpenLP starts and closes after 5 s). The settings *Status* check runs in the background.
 - The plugin uses `qtawesome` for its icons, which OpenLP bundles.

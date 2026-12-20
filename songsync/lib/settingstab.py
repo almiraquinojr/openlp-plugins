@@ -31,7 +31,8 @@ from PyQt5 import QtCore, QtWidgets
 from openlp.core.common.i18n import translate
 from openlp.core.lib.settingstab import SettingsTab
 
-from .sync import CHECK_TIMEOUT, SERVER_ONLINE, SERVER_TOKEN_REJECTED, SyncClient, SyncError
+from .sync import (CHECK_TIMEOUT, SERVER_ONLINE, SERVER_TOKEN_REJECTED, SyncClient, SyncError,
+                   is_unencrypted_internet_url)
 
 # The server status shown next to the server settings.
 STATUS_NOT_SET, STATUS_CHECKING, STATUS_ONLINE, STATUS_TOKEN_REJECTED, STATUS_OFFLINE = \
@@ -75,6 +76,12 @@ class SongSyncTab(SettingsTab):
         self.server_url_edit = QtWidgets.QLineEdit(self.server_group_box)
         self.server_url_edit.setObjectName('server_url_edit')
         self.server_layout.addRow(self.server_url_label, self.server_url_edit)
+        self.unencrypted_warning = QtWidgets.QLabel(self.server_group_box)
+        self.unencrypted_warning.setObjectName('unencrypted_warning')
+        self.unencrypted_warning.setWordWrap(True)
+        self.unencrypted_warning.setStyleSheet('color: #e53935;')
+        self.unencrypted_warning.setVisible(False)
+        self.server_layout.addRow('', self.unencrypted_warning)
         self.api_token_label = QtWidgets.QLabel(self.server_group_box)
         self.api_token_edit = QtWidgets.QLineEdit(self.server_group_box)
         self.api_token_edit.setObjectName('api_token_edit')
@@ -117,6 +124,7 @@ class SongSyncTab(SettingsTab):
         self.check_timer.setInterval(EDIT_DELAY_MS)
         self.check_timer.timeout.connect(self.check_server)
         self.server_url_edit.textEdited.connect(self.check_timer.start)
+        self.server_url_edit.textChanged.connect(self.update_unencrypted_warning)
         self.api_token_edit.textEdited.connect(self.check_timer.start)
         self.check_button.clicked.connect(self.check_server)
         self.status_checked.connect(self.on_status_checked)
@@ -130,6 +138,10 @@ class SongSyncTab(SettingsTab):
                                                   'computers show it next to the songs this computer sends.'))
         self.server_url_label.setText(translate('SongSyncPlugin.SongSyncTab', 'Server URL:'))
         self.server_url_edit.setPlaceholderText('https://songs.example.org')
+        self.unencrypted_warning.setText(translate('SongSyncPlugin.SongSyncTab',
+                                                   'This address is not encrypted (http://): the API token and the '
+                                                   'songs can be read on their way over the internet. Use an '
+                                                   'https:// address for a server outside your network.'))
         self.api_token_label.setText(translate('SongSyncPlugin.SongSyncTab', 'API token:'))
         self.status_label.setText(translate('SongSyncPlugin.SongSyncTab', 'Status:'))
         self.check_button.setText(translate('SongSyncPlugin.SongSyncTab', 'Check'))
@@ -149,6 +161,10 @@ class SongSyncTab(SettingsTab):
         self.last_sync_value.setText(last_sync or translate('SongSyncPlugin.SongSyncTab', 'Never'))
         self.check_on_start_check_box.setChecked(self.settings.value('songsync/check on start'))
         self.check_on_close_check_box.setChecked(self.settings.value('songsync/check on close'))
+
+    def update_unencrypted_warning(self):
+        """Show the warning while the URL is plain http:// to a server outside the local network."""
+        self.unencrypted_warning.setVisible(is_unencrypted_internet_url(self.server_url_edit.text()))
 
     def tab_visible(self):
         self.check_server()

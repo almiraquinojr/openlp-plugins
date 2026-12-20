@@ -21,22 +21,39 @@
 """
 Tests for the SongSync test server.
 """
+import base64
 import importlib.util
 import sqlite3
 import uuid
 from pathlib import Path
 
+import pytest
+
 APP_PATH = Path(__file__).resolve().parents[1] / 'server' / 'app.py'
 
 
-def load_server(monkeypatch, db_path):
-    """Import a fresh copy of server/app.py using the database at ``db_path``."""
+STRONG_TOKEN = 'k' * 32
+
+
+def load_server(monkeypatch, db_path, token='', local_testing=True, overview=None, trust_proxy=False):
+    """
+    Import a fresh copy of server/app.py using the database at ``db_path``. The returned test client's ``server``
+    is the imported module.
+    """
     monkeypatch.setenv('SONGSYNC_DB', str(db_path))
-    monkeypatch.setenv('SONGSYNC_TOKEN', '')
+    monkeypatch.setenv('SONGSYNC_TOKEN', token)
+    monkeypatch.setenv('SONGSYNC_LOCAL_TESTING', '1' if local_testing else '')
+    monkeypatch.setenv('SONGSYNC_TRUST_PROXY', '1' if trust_proxy else '')
+    if overview is None:
+        monkeypatch.delenv('SONGSYNC_OVERVIEW', raising=False)
+    else:
+        monkeypatch.setenv('SONGSYNC_OVERVIEW', overview)
     spec = importlib.util.spec_from_file_location('songsync_server_app', APP_PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.app.test_client()
+    client = module.app.test_client()
+    client.server = module
+    return client
 
 
 def test_health_reports_server_id(monkeypatch, tmp_path):
@@ -166,3 +183,152 @@ def test_deletion_needs_no_lyrics_but_a_song_does(monkeypatch, tmp_path):
     odd = client.post('/api/songs/sync', json={'songs': [{'uuid': song_uuid, 'deleted': 'yes'}]})
 
     assert bad.status_code == odd.status_code == 400
+
+
+def basic_auth(password, user='admin'):
+    return {'Authorization': 'Basic ' + base64.b64encode(f'{user}:{password}'.encode()).decode()}
+
+
+def test_refuses_to_start_without_token(monkeypatch, tmp_path):
+    """Outside local testing, a server with no token would accept anyone: it does not start"""
+    with pytest.raises(SystemExit, match='SONGSYNC_TOKEN is not set'):
+        load_server(monkeypatch, tmp_path / 's.sqlite', local_testing=False)
+
+
+def test_refuses_to_start_with_short_token(monkeypatch, tmp_path):
+    """Outside local testing, a token short enough to guess is refused"""
+    with pytest.raises(SystemExit, match='shorter than 32'):
+        load_server(monkeypatch, tmp_path / 's.sqlite', token='dev-token', local_testing=False)
+
+
+def test_local_testing_allows_short_token(monkeypatch, tmp_path):
+    """SONGSYNC_LOCAL_TESTING=1 keeps the short token of the local compose file working"""
+    client = load_server(monkeypatch, tmp_path / 's.sqlite', token='dev-token')
+
+    assert client.get('/api/songs', headers={'Authorization': 'Bearer dev-token'}).status_code == 200
+
+
+def test_strong_token_guards_api(monkeypatch, tmp_path):
+    """With a strong token the server starts, and the API needs that token"""
+    client = load_server(monkeypatch, tmp_path / 's.sqlite', token=STRONG_TOKEN, local_testing=False)
+
+    assert client.get('/api/songs').status_code == 401
+    assert client.get('/api/songs', headers={'Authorization': 'Bearer wrong'}).status_code == 401
+    assert client.get('/api/songs', headers={'Authorization': f'Bearer {STRONG_TOKEN}'}).status_code == 200
+    assert client.get('/health').status_code == 200
+
+
+def test_overview_asks_for_login(monkeypatch, tmp_path):
+    """With a token set, the overview page makes the browser ask for a login and shows no songs"""
+    client = load_server(monkeypatch, tmp_path / 's.sqlite', token=STRONG_TOKEN, local_testing=False)
+    song = {'uuid': str(uuid.uuid4()), 'title': 'Amazing Grace', 'openlyrics': '<song/>', 'base_revision': None}
+    client.post('/api/songs/sync', json={'songs': [song]}, headers={'Authorization': f'Bearer {STRONG_TOKEN}'})
+
+    reply = client.get('/')
+
+    assert reply.status_code == 401
+    assert reply.headers['WWW-Authenticate'].startswith('Basic ')
+    assert 'Amazing Grace' not in reply.get_data(as_text=True)
+    assert client.get('/', headers=basic_auth('wrong')).status_code == 401
+
+
+def test_overview_accepts_token_as_password(monkeypatch, tmp_path):
+    """The token is the login password (any user name), or a bearer token"""
+    client = load_server(monkeypatch, tmp_path / 's.sqlite', token=STRONG_TOKEN, local_testing=False)
+
+    assert client.get('/', headers=basic_auth(STRONG_TOKEN)).status_code == 200
+    assert client.get('/', headers=basic_auth(STRONG_TOKEN, user='')).status_code == 200
+    assert client.get('/', headers={'Authorization': f'Bearer {STRONG_TOKEN}'}).status_code == 200
+
+
+def test_overview_can_be_turned_off(monkeypatch, tmp_path):
+    """SONGSYNC_OVERVIEW=off hides the page, even from someone with the token"""
+    client = load_server(monkeypatch, tmp_path / 's.sqlite', token=STRONG_TOKEN, local_testing=False, overview='off')
+
+    assert client.get('/', headers=basic_auth(STRONG_TOKEN)).status_code == 404
+
+
+def bearer(token=STRONG_TOKEN):
+    return {'Authorization': f'Bearer {token}'}
+
+
+def test_wrong_tokens_lock_out_the_address(monkeypatch, tmp_path):
+    """After too many wrong tokens, the address is refused even with the right one, but /health still answers"""
+    client = load_server(monkeypatch, tmp_path / 's.sqlite', token=STRONG_TOKEN, local_testing=False)
+    for _ in range(client.server.FAILED_AUTH_LIMIT):
+        assert client.get('/api/songs', headers=bearer('wrong')).status_code == 401
+
+    locked = client.get('/api/songs', headers=bearer())
+
+    assert locked.status_code == 429
+    assert int(locked.headers['Retry-After']) == client.server.FAILED_AUTH_WINDOW
+    assert client.get('/health').status_code == 200
+    other = client.get('/api/songs', headers=bearer(), environ_base={'REMOTE_ADDR': '203.0.113.9'})
+    assert other.status_code == 200
+
+
+def test_right_token_clears_failed_attempts(monkeypatch, tmp_path):
+    """A few typing mistakes do not add up to a lockout once the right token is used"""
+    client = load_server(monkeypatch, tmp_path / 's.sqlite', token=STRONG_TOKEN, local_testing=False)
+    for _ in range(3):
+        for _ in range(client.server.FAILED_AUTH_LIMIT - 1):
+            client.get('/api/songs', headers=bearer('wrong'))
+        assert client.get('/api/songs', headers=bearer()).status_code == 200
+
+
+def test_requests_without_a_token_are_not_failed_attempts(monkeypatch, tmp_path):
+    """A browser's first visit to the overview sends no login: it is not counted as a wrong token"""
+    client = load_server(monkeypatch, tmp_path / 's.sqlite', token=STRONG_TOKEN, local_testing=False)
+    for _ in range(client.server.FAILED_AUTH_LIMIT + 1):
+        assert client.get('/').status_code == 401
+
+    assert client.get('/api/songs', headers=bearer()).status_code == 200
+
+
+def test_request_flood_is_refused(monkeypatch, tmp_path):
+    """More requests than the limit within the window get 429"""
+    client = load_server(monkeypatch, tmp_path / 's.sqlite')
+    monkeypatch.setattr(client.server, 'REQUEST_LIMIT', 3)
+    statuses = [client.get('/health').status_code for _ in range(4)]
+
+    assert statuses == [200, 200, 200, 429]
+
+
+def test_limits_use_forwarded_address_behind_proxy(monkeypatch, tmp_path):
+    """Behind the proxy, each client is counted by the address the proxy forwards"""
+    client = load_server(monkeypatch, tmp_path / 's.sqlite', trust_proxy=True)
+    monkeypatch.setattr(client.server, 'REQUEST_LIMIT', 1)
+
+    assert client.get('/health', headers={'X-Forwarded-For': '198.51.100.1'}).status_code == 200
+    assert client.get('/health', headers={'X-Forwarded-For': '198.51.100.1'}).status_code == 429
+    assert client.get('/health', headers={'X-Forwarded-For': '198.51.100.2'}).status_code == 200
+
+
+def test_forwarded_address_ignored_without_proxy(monkeypatch, tmp_path):
+    """Without SONGSYNC_TRUST_PROXY a client cannot dodge the limits by faking X-Forwarded-For"""
+    client = load_server(monkeypatch, tmp_path / 's.sqlite')
+    monkeypatch.setattr(client.server, 'REQUEST_LIMIT', 1)
+
+    assert client.get('/health', headers={'X-Forwarded-For': '198.51.100.1'}).status_code == 200
+    assert client.get('/health', headers={'X-Forwarded-For': '198.51.100.2'}).status_code == 429
+
+
+def test_push_over_10_mb_is_refused(monkeypatch, tmp_path):
+    """A request body over 10 MB gets 413; the plugin pushes in smaller batches"""
+    client = load_server(monkeypatch, tmp_path / 's.sqlite')
+    song = {'uuid': str(uuid.uuid4()), 'title': 'Big', 'openlyrics': 'x' * (10 * 1024 * 1024), 'base_revision': None}
+
+    assert client.post('/api/songs/sync', json={'songs': [song]}).status_code == 413
+
+
+def test_plugin_status_checks_with_wrong_token_lock_out(monkeypatch, tmp_path):
+    """
+    The plugin's status check sends its token to /health too, which needs none: that must not clear the count, or
+    repeated checks with a wrong token never lock out
+    """
+    client = load_server(monkeypatch, tmp_path / 's.sqlite', token=STRONG_TOKEN, local_testing=False)
+    for _ in range(client.server.FAILED_AUTH_LIMIT):
+        assert client.get('/health', headers=bearer('wrong')).status_code == 200
+        assert client.get('/api/songs/changes?since=0&limit=1', headers=bearer('wrong')).status_code == 401
+
+    assert client.get('/api/songs/changes?since=0&limit=1', headers=bearer()).status_code == 429

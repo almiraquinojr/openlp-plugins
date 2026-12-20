@@ -25,21 +25,42 @@ Songs are identified by a UUID the client assigns. Every stored change gets a ne
 number, which clients use to fetch what changed since their last sync (``/api/songs/changes``) and to detect
 conflicting edits (``base_revision`` on push). Each database gets a random ``server_id`` when it is created;
 ``/health`` reports it with the latest revision, so a client notices when the server it syncs with was reset or
-replaced. It is meant for
-local testing only.
+replaced.
+
+Outside local testing (``SONGSYNC_LOCAL_TESTING=1``) it refuses to start without a strong ``SONGSYNC_TOKEN``. On
+the internet, run it behind an HTTPS reverse proxy (``compose.prod.yaml``): it speaks plain HTTP itself.
 """
 import hmac
 import html
 import os
 import sqlite3
+import threading
+import time
 import uuid
+from collections import defaultdict, deque
 from datetime import datetime, timezone
 
 from flask import Flask, Response, g, jsonify, request
 
 DB_PATH = os.environ.get('SONGSYNC_DB', '/data/songsync.sqlite')
 API_TOKEN = os.environ.get('SONGSYNC_TOKEN', '')
-MAX_BODY_BYTES = 50 * 1024 * 1024
+# '1' allows an empty or short token, for a server only reachable from this computer or the local network.
+LOCAL_TESTING = os.environ.get('SONGSYNC_LOCAL_TESTING', '') == '1'
+# 'off' hides the HTML overview page (404).
+OVERVIEW_ENABLED = os.environ.get('SONGSYNC_OVERVIEW', 'on').lower() != 'off'
+# A token of 32 random characters or more cannot be guessed by trying, even without rate limiting.
+MIN_TOKEN_LENGTH = 32
+# '1' when the server is reached only through a reverse proxy (compose.prod.yaml), which puts the client's address
+# in X-Forwarded-For. Never set it when clients can reach the server directly: they could fake the header.
+TRUST_PROXY = os.environ.get('SONGSYNC_TRUST_PROXY', '') == '1'
+# The plugin pushes in batches of at most 4 MB.
+MAX_BODY_BYTES = 10 * 1024 * 1024
+# After this many requests with a wrong token from one address within the window, it is refused for the rest of it.
+FAILED_AUTH_LIMIT = 20
+FAILED_AUTH_WINDOW = 15 * 60
+# Requests allowed from one address per window. A sync of a large library takes a few dozen.
+REQUEST_LIMIT = 600
+REQUEST_WINDOW = 60
 DEFAULT_CHANGES_LIMIT = 200
 MAX_CHANGES_LIMIT = 1000
 PROTOCOL_VERSION = 1
@@ -77,6 +98,86 @@ CREATE TABLE IF NOT EXISTS meta (
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = MAX_BODY_BYTES
+
+
+class RateLimiter(object):
+    """Counts events per client address over a sliding window. Kept in memory, so a restart clears it."""
+    def __init__(self):
+        self.events = defaultdict(deque)
+        self.lock = threading.Lock()
+        self.last_prune = time.monotonic()
+
+    def _recent(self, key, window, now):
+        events = self.events[key]
+        while events and events[0] <= now - window:
+            events.popleft()
+        return events
+
+    def count(self, key, window):
+        with self.lock:
+            return len(self._recent(key, window, time.monotonic()))
+
+    def add(self, key, window):
+        """Record an event and return how many there were in the window, this one included."""
+        now = time.monotonic()
+        with self.lock:
+            events = self._recent(key, window, now)
+            events.append(now)
+            if now - self.last_prune > window:
+                # Forget addresses that have gone quiet, so many addresses cannot fill the memory.
+                for other in [other for other, times in self.events.items() if times[-1] <= now - window]:
+                    del self.events[other]
+                self.last_prune = now
+            return len(events)
+
+    def clear(self, key):
+        with self.lock:
+            self.events.pop(key, None)
+
+
+requests_seen = RateLimiter()
+failed_auths = RateLimiter()
+
+
+def client_address():
+    if TRUST_PROXY:
+        # The last address is the one the proxy added: the client as the proxy saw it.
+        forwarded = request.headers.get('X-Forwarded-For', '').split(',')[-1].strip()
+        if forwarded:
+            return forwarded
+    return request.remote_addr or ''
+
+
+def too_many(message, retry_after):
+    response = jsonify({'error': message})
+    response.status_code = 429
+    response.headers['Retry-After'] = str(retry_after)
+    return response
+
+
+@app.before_request
+def limit_rate():
+    address = client_address()
+    if requests_seen.add(address, REQUEST_WINDOW) > REQUEST_LIMIT:
+        return too_many('too many requests, try again in a minute', REQUEST_WINDOW)
+    if request.path != '/health' and failed_auths.count(address, FAILED_AUTH_WINDOW) >= FAILED_AUTH_LIMIT:
+        # Refused even with the right token, so guessing learns nothing until the window has passed.
+        return too_many('too many attempts with a wrong API token, try again later', FAILED_AUTH_WINDOW)
+    return None
+
+
+@app.after_request
+def count_failed_auth(response):
+    """
+    A request refused for a wrong token counts as a failed attempt; the right token clears them. Any other reply
+    leaves the count alone: the plugin sends its token to /health too, which accepts any.
+    """
+    if 'Authorization' in request.headers and API_TOKEN:
+        if is_authorised_in_browser():
+            failed_auths.clear(client_address())
+        elif response.status_code == 401:
+            failed_auths.add(client_address(), FAILED_AUTH_WINDOW)
+    return response
 
 
 def connect():
@@ -128,12 +229,37 @@ def error(status, message):
     return jsonify({'error': message}), status
 
 
+def check_token_config():
+    """Refuse to start with no token, or one short enough to guess, unless set up for local testing."""
+    if LOCAL_TESTING:
+        return
+    if not API_TOKEN:
+        raise SystemExit('SONGSYNC_TOKEN is not set: without it anyone could read and change the songs. Set it to '
+                         f'a random value of at least {MIN_TOKEN_LENGTH} characters, or set '
+                         'SONGSYNC_LOCAL_TESTING=1 for a server that is not reachable from the internet.')
+    if len(API_TOKEN) < MIN_TOKEN_LENGTH:
+        raise SystemExit(f'SONGSYNC_TOKEN is shorter than {MIN_TOKEN_LENGTH} characters, short enough to guess. Use '
+                         'a random value, such as the output of: openssl rand -base64 32')
+
+
+def token_matches(token):
+    return hmac.compare_digest(token.encode(), API_TOKEN.encode())
+
+
 def is_authorised():
     if not API_TOKEN:
         return True
     header = request.headers.get('Authorization', '')
     scheme, _, token = header.partition(' ')
-    return scheme.lower() == 'bearer' and hmac.compare_digest(token.encode(), API_TOKEN.encode())
+    return scheme.lower() == 'bearer' and token_matches(token)
+
+
+def is_authorised_in_browser():
+    """The API token as a bearer token, or as the password of a browser login (any user name)."""
+    if is_authorised():
+        return True
+    auth = request.authorization
+    return auth is not None and auth.type == 'basic' and token_matches(auth.password or '')
 
 
 def normalise_uuid(value):
@@ -316,6 +442,12 @@ def get_song(song_uuid):
 
 @app.get('/')
 def index():
+    if not OVERVIEW_ENABLED:
+        return error(404, 'not found')
+    if not is_authorised_in_browser():
+        # Makes the browser ask for a login. The password is the API token; the user name is ignored.
+        return Response('Log in with the SongSync API token as the password.', 401,
+                        {'WWW-Authenticate': 'Basic realm="SongSync", charset="UTF-8"'}, mimetype='text/plain')
     db = get_db()
     songs = db.execute('SELECT * FROM songs ORDER BY title').fetchall()
     syncs = db.execute('SELECT * FROM syncs ORDER BY id DESC LIMIT 10').fetchall()
@@ -349,4 +481,5 @@ tr.deleted td{{color:#666;}}</style></head>
     return Response(page, mimetype='text/html')
 
 
+check_token_config()
 SERVER_ID = init_db()

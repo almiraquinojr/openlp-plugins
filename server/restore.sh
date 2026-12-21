@@ -46,9 +46,24 @@ with tempfile.TemporaryDirectory() as folder:
         sys.exit("This is not a SongSync database, nothing changed.")
     # A new id tells every computer that the server changed, so they start over instead of trusting their cursors.
     restored.execute("UPDATE meta SET value = ? WHERE key = \"server_id\"", (str(uuid.uuid4()),))
+    live = sqlite3.connect(os.environ.get("SONGSYNC_DB", "/data/songsync.sqlite"))
+    # Keep the computer tokens as they are now, so a token revoked since the backup stays revoked.
+    try:
+        current = live.execute("SELECT id, name, token_hash, created_at, last_used_at, revoked_at FROM tokens").fetchall()
+    except sqlite3.DatabaseError:
+        current = None
+    if current is not None:
+        restored.execute("CREATE TABLE IF NOT EXISTS tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, "
+                         "token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, last_used_at TEXT, revoked_at TEXT)")
+        restored.execute("DELETE FROM tokens")
+        restored.executemany("INSERT INTO tokens (id, name, token_hash, created_at, last_used_at, revoked_at) "
+                             "VALUES (?, ?, ?, ?, ?, ?)", current)
+        print(f"Kept the current {len(current)} computer tokens.")
+    else:
+        print("The current database has no computer tokens: the ones in the backup are restored. Check them with "
+              "./token.sh list, and revoke any that should not be active.")
     restored.commit()
     songs = restored.execute("SELECT COUNT(*) FROM songs").fetchone()[0]
-    live = sqlite3.connect(os.environ.get("SONGSYNC_DB", "/data/songsync.sqlite"))
     restored.backup(live)
     live.close()
     print(f"Restored {songs} songs.")

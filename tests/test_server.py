@@ -23,6 +23,7 @@ Tests for the SongSync test server.
 """
 import base64
 import importlib.util
+import re
 import sqlite3
 import uuid
 from pathlib import Path
@@ -35,12 +36,18 @@ APP_PATH = Path(__file__).resolve().parents[1] / 'server' / 'app.py'
 STRONG_TOKEN = 'k' * 32
 
 
-def load_server(monkeypatch, db_path, token='', local_testing=True, overview=None, trust_proxy=False):
+def load_server(monkeypatch, db_path, token='', local_testing=True, overview=None, trust_proxy=False,
+                admin_password='', shared_token_sync=None):
     """
     Import a fresh copy of server/app.py using the database at ``db_path``. The returned test client's ``server``
     is the imported module.
     """
     monkeypatch.setenv('SONGSYNC_DB', str(db_path))
+    monkeypatch.setenv('SONGSYNC_ADMIN_PASSWORD', admin_password)
+    if shared_token_sync is None:
+        monkeypatch.delenv('SONGSYNC_SHARED_TOKEN_SYNC', raising=False)
+    else:
+        monkeypatch.setenv('SONGSYNC_SHARED_TOKEN_SYNC', shared_token_sync)
     monkeypatch.setenv('SONGSYNC_TOKEN', token)
     monkeypatch.setenv('SONGSYNC_LOCAL_TESTING', '1' if local_testing else '')
     monkeypatch.setenv('SONGSYNC_TRUST_PROXY', '1' if trust_proxy else '')
@@ -90,10 +97,54 @@ def test_push_records_instance(monkeypatch, tmp_path):
 
     client.post('/api/songs/sync', json={'client': 'test', 'instance': 'Church', 'songs': [song]})
     changes = client.get('/api/songs/changes?since=0').get_json()
-    page = client.get('/').get_data(as_text=True)
+    songs_page = client.get('/').get_data(as_text=True)
+    changes_page = client.get('/changes').get_data(as_text=True)
 
     assert changes['songs'][0]['pushed_by'] == 'Church'
-    assert page.count('Church') == 2
+    assert songs_page.count('Church') == 1
+    assert changes_page.count('Church') == 1
+
+
+def test_songs_and_changes_are_separate_pages(monkeypatch, tmp_path):
+    """The songs page lists the songs only; the changes page lists the pushes"""
+    client = load_server(monkeypatch, tmp_path / 'songs.sqlite')
+    song = {'uuid': str(uuid.uuid4()), 'title': 'Amazing Grace', 'openlyrics': '<song/>', 'base_revision': None}
+    client.post('/api/songs/sync', json={'client': 'test', 'instance': 'Church', 'songs': [song]})
+
+    songs_page = client.get('/').get_data(as_text=True)
+    changes_page = client.get('/changes').get_data(as_text=True)
+
+    assert 'Amazing Grace' in songs_page and 'Unchanged' not in songs_page
+    assert 'Amazing Grace' not in changes_page and 'Unchanged' in changes_page
+    assert 'href="/changes"' in songs_page and 'href="/"' in changes_page
+
+
+def test_changes_page_goes_back_a_page_at_a_time(monkeypatch, tmp_path):
+    """50 pushes a page, newest first, with a link to the older ones"""
+    client = load_server(monkeypatch, tmp_path / 'songs.sqlite')
+    for number in range(55):
+        client.post('/api/songs/sync', json={'instance': f'Computer {number}', 'songs': []})
+
+    first = client.get('/changes').get_data(as_text=True)
+    older_link = re.search(r'href="(/changes\?before=\d+)"', first).group(1)
+    second = client.get(older_link).get_data(as_text=True)
+
+    assert 'Computer 54<' in first and 'Computer 5<' in first and 'Computer 4<' not in first
+    assert 'Computer 4<' in second and 'Computer 0<' in second and 'Computer 5<' not in second
+    assert 'before=' not in second
+
+
+def test_changes_page_needs_the_same_login(monkeypatch, tmp_path):
+    client = load_server(monkeypatch, tmp_path / 'songs.sqlite', token=STRONG_TOKEN, local_testing=False)
+
+    assert client.get('/changes').status_code == 401
+    assert client.get('/changes', headers=basic_auth(STRONG_TOKEN)).status_code == 200
+
+
+def test_changes_page_is_off_with_the_overview(monkeypatch, tmp_path):
+    client = load_server(monkeypatch, tmp_path / 'songs.sqlite', overview='off')
+
+    assert client.get('/changes').status_code == 404
 
 
 def test_old_database_gets_new_columns(monkeypatch, tmp_path):

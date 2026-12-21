@@ -67,7 +67,7 @@ them on the server and the other computers.
 |---------|--------------|
 | **This computer** | The name the server and other computers show next to the songs this computer sends, such as Church, Home or Office. Left empty, the computer's host name is used. |
 | **Server URL** | The SongSync server, such as `https://songs.example.org`. A plain `http://` address to a server outside this computer and the local network shows a warning: the token and the songs would cross the internet unencrypted. |
-| **API token** | Sent with every request except `/health`, as `Authorization: Bearer <token>`. |
+| **API token** | Sent with every request except `/health`, as `Authorization: Bearer <token>`. Either the server's shared token or this computer's own token from the server's admin pages (see [server/README.md](server/README.md#computer-tokens)). |
 | **Status** | Whether the server is up and accepts the token, for the URL and token as typed (before they are saved). |
 | **Last sync** | When this computer last synced. |
 | **When OpenLP starts / closes** | The [checks when OpenLP starts and closes](#how-syncing-works). Both are on by default. |

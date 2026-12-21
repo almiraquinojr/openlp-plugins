@@ -41,9 +41,11 @@ $env:SONGSYNC_DB = "$PWD\songsync.sqlite"; $env:SONGSYNC_TOKEN = 'dev-token'; $e
 
 | Variable                 | Default                 | Purpose                                                     |
 |--------------------------|-------------------------|-------------------------------------------------------------|
-| `SONGSYNC_TOKEN`         | empty                   | The API token. Required, and at least 32 characters, unless `SONGSYNC_LOCAL_TESTING` is `1`. |
+| `SONGSYNC_TOKEN`         | empty                   | The shared API token. Required, and at least 32 characters, unless `SONGSYNC_LOCAL_TESTING` is `1`. |
+| `SONGSYNC_ADMIN_PASSWORD` | empty                  | The password of the admin pages at `/admin`, where each computer gets a token of its own. At least 16 characters, and not the same as `SONGSYNC_TOKEN`. Empty: no admin pages. |
+| `SONGSYNC_SHARED_TOKEN_SYNC` | `on`                | `off` stops `SONGSYNC_TOKEN` from syncing, once every computer has a token of its own. |
 | `SONGSYNC_LOCAL_TESTING` | empty                   | `1` allows an empty token (every request accepted) or a short one. Only for a server the internet cannot reach. |
-| `SONGSYNC_OVERVIEW`      | `on`                    | `off` hides the overview page at `/`.                       |
+| `SONGSYNC_OVERVIEW`      | `on`                    | `off` hides the overview pages, `/` (songs) and `/changes` (pushes). With admin pages, they are behind the admin sign-in. |
 | `SONGSYNC_TRUST_PROXY`   | empty                   | `1` counts clients by the address in `X-Forwarded-For`, for the rate limits. Only behind a proxy that is the only way in (as in `compose.prod.yaml`): otherwise clients could fake it. |
 | `SONGSYNC_DB`            | `/data/songsync.sqlite` | The SQLite database file.                                   |
 
@@ -58,7 +60,7 @@ every computer before updating a server that holds a large library.
 
 Counted per client address, in memory (a restart clears them), with HTTP 429 and a `Retry-After` header:
 
-- **Wrong tokens:** after 20 requests with a wrong API token within 15 minutes, the address is refused for the
+- **Wrong tokens and passwords:** after 20 requests with a wrong API token or admin password within 15 minutes, the address is refused for the
   rest of those 15 minutes, even with the right token, so guessing learns nothing. `/health` still answers. A
   request with the right token clears the count, so typing mistakes do not add up. Requests without a token,
   such as a browser's first visit to the overview page, do not count.
@@ -77,11 +79,14 @@ out for up to 15 minutes. Fix its token, and they get in again once the window h
 | POST   | `/api/songs/sync`           | Bearer | Push songs; per song `created/updated/unchanged/conflict`  |
 | GET    | `/api/songs`                | Bearer | List songs, deleted ones included (no XML)                 |
 | GET    | `/api/songs/<uuid>`         | Bearer | One song's last OpenLyrics XML, deleted or not             |
-| GET    | `/`                         | Login  | HTML overview of songs and recent pushes                   |
+| GET    | `/`                         | Login  | HTML list of the songs, deleted ones included              |
+| GET    | `/changes`                  | Login  | HTML log of every push, newest first, 50 a page            |
+| GET    | `/admin`                    | Admin  | Computer tokens: add, list, revoke (with `SONGSYNC_ADMIN_PASSWORD`) |
 | GET    | `/health`                   | none   | Liveness check, protocol, server ID, latest revision and `features` |
 
-A missing or wrong token gets HTTP 401. The overview page asks the browser for a login instead: any user
-name, the API token as the password (a bearer token works too). With no token set, it is open. Deleted songs are kept, marked deleted, so they can be restored; the overview page shows them as *(deleted)*.
+A missing, wrong or revoked token gets HTTP 401. Without admin pages, the overview page asks the browser for a
+login instead: any user name, the shared token as the password (a bearer token works too). With no token set, it
+is open. With admin pages, it needs the admin sign-in. Deleted songs are kept, marked deleted, so they can be restored; the overview page shows them as *(deleted)*.
 Songs are keyed by the UUID the plugin assigns. Each stored change gets the next revision number; an update
 is only stored when its `base_revision` matches the current one, otherwise it is reported as a `conflict`.
 The database gets a random server ID when it is first created. `docker compose down -v` deletes it, and the
@@ -157,14 +162,44 @@ server's port 8080 is not published, so nothing on the internet can reach it ove
 8. **Connect OpenLP.** On each computer, in *Settings > Configure OpenLP > SongSync*: **Server URL**
    `https://<your domain>`, **API token** the token from step 6. *Status* turns green (*Connected*).
 
+### Computer tokens
+
+Each computer can sync with a token of its own, so one lost or leaked token is revoked without touching the
+others. The plugin needs no change: paste the computer's token into its *API token* setting. The server keeps
+only a SHA-256 hash of each token, so it cannot show one again, and a copy of the database reveals none.
+
+**On the admin pages.** Set `SONGSYNC_ADMIN_PASSWORD` in `.env` (`openssl rand -base64 24`), run
+`docker compose -f compose.prod.yaml up -d`, and open `https://<your domain>/admin`. *Add computer* shows the new
+token once, with a copy button; *Revoke* stops it from the next request. The page also says when the shared token
+was last used, and by which computers.
+
+The admin pages sign in with their own password, never with a token. The sign-in cookie is HTTPS-only, hidden
+from scripts and never sent by requests that start on another site, and every form carries a one-time value, so
+another site cannot add or revoke tokens through your browser. After 30 minutes without a request you are signed
+out. Wrong passwords count towards the same lockout as wrong tokens. Changing the password signs everyone out.
+
+**From the command line,** on the VM, with or without the admin pages:
+
+```bash
+./token.sh add "Main hall laptop"     # prints the new token once
+./token.sh list                       # names, created, last used, active or revoked
+./token.sh revoke "Main hall laptop"  # refused from its next request
+```
+
+**Switching over** from the shared token: give every computer its own token while the shared one still works.
+When the admin page no longer names any computer using the shared token, set `SONGSYNC_SHARED_TOKEN_SYNC=off` in
+`.env` and run `docker compose -f compose.prod.yaml up -d`.
+
 ### Keeping it safe
 
-- **The token is the only key.** Anyone with it can read and change every song. Keep `.env` private and send the
-  token to the other computers by a private channel. If it leaks, set a new one in `.env`, run
-  `docker compose -f compose.prod.yaml up -d`, and enter it on every computer.
+- **Tokens are keys.** Anyone with a token can read and change every song. Keep `.env` private and send tokens to
+  the computers by a private channel. If a computer token leaks, revoke it and add a new one. If the shared token
+  leaks, set a new one in `.env`, run `docker compose -f compose.prod.yaml up -d`, and enter it on every computer
+  that still uses it.
+- **The admin password** can make tokens, so it is the most valuable secret: keep it in a password manager.
 - **Rate limits** slow down token guessing and request floods: see [Rate limits](#rate-limits).
-- **The overview page** at `https://<your domain>/` asks for a login (any user name, the token as the password).
-  Set `SONGSYNC_OVERVIEW=off` in `.env` to switch it off.
+- **The overview page** at `https://<your domain>/` asks for the admin sign-in, or, without admin pages, a login
+  with the shared token as the password. Set `SONGSYNC_OVERVIEW=off` in `.env` to switch it off.
 - **SSH:** keep key-only login (the default on Oracle's images) and install security updates
   (`sudo apt install unattended-upgrades`).
 - **Backups:** all songs are in one SQLite file. Back it up every night: see [Backups](#backups).
@@ -245,7 +280,8 @@ cd ~/openlp-syncsongs/server
 ./restore.sh ~/songsync-backups/songsync-20261220-031500.sqlite.gz
 ```
 
-It backs up the current database first, checks the backup, restores it and restarts the server. The restored
+It backs up the current database first, checks the backup, restores it and restarts the server. It keeps the
+computer tokens as they are now, so a token revoked since the backup stays revoked. The restored
 database gets a new server ID, so every computer starts over on its next sync: it fetches the restored songs and
 sends its own again, keeping their UUIDs, so nothing is duplicated and songs changed since the backup come back
 from the computers that have them.

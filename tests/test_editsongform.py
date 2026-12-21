@@ -1,0 +1,217 @@
+# -*- coding: utf-8 -*-
+
+##########################################################################
+# OpenLP - Open Source Lyrics Projection                                 #
+# ---------------------------------------------------------------------- #
+# Copyright (c) 2008 OpenLP Developers                                   #
+# ---------------------------------------------------------------------- #
+# This program is free software: you can redistribute it and/or modify   #
+# it under the terms of the GNU General Public License as published by   #
+# the Free Software Foundation, either version 3 of the License, or      #
+# (at your option) any later version.                                    #
+#                                                                        #
+# This program is distributed in the hope that it will be useful,        #
+# but WITHOUT ANY WARRANTY; without even the implied warranty of         #
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the          #
+# GNU General Public License for more details.                           #
+#                                                                        #
+# You should have received a copy of the GNU General Public License      #
+# along with this program.  If not, see <https://www.gnu.org/licenses/>. #
+##########################################################################
+"""
+Tests for the song form's interactive mode.
+"""
+from unittest.mock import MagicMock, patch
+
+import pytest
+from PyQt5 import QtCore, QtWidgets
+
+from interactiveeditor.lib.editsongform import InteractiveEditSongForm
+from openlp.core.common.registry import Registry
+from openlp.core.lib.theme import Theme
+
+ERROR_BOX = 'interactiveeditor.lib.editsongform.critical_error_message_box'
+
+
+@pytest.fixture
+def form(settings, state):
+    """The song form, with the plugin active and no real preview display"""
+    main_window = QtWidgets.QMainWindow()
+    Registry().register('main_window', main_window)
+    Registry().register('theme_manager', MagicMock(get_global_theme=Theme, get_theme_data=lambda name: Theme()))
+    Registry().register('interactive_editor_plugin', MagicMock(is_active=MagicMock(return_value=True)))
+    settings.extend_default_settings({'interactive_editor/interactive mode': False,
+                                      'interactive_editor/geometry': QtCore.QByteArray(),
+                                      'interactive_editor/splitter': QtCore.QByteArray()})
+    edit_form = InteractiveEditSongForm(MagicMock(), main_window, MagicMock())
+    assert edit_form.has_interactive_mode
+    edit_form.interactive_editor.setup_preview = MagicMock()
+    yield edit_form
+    edit_form.interactive_editor.cleanup()
+    edit_form.close()
+
+
+def _set_verses(form, verses):
+    form.verse_list_widget.setRowCount(len(verses))
+    for row, (verse_def, text) in enumerate(verses):
+        item = QtWidgets.QTableWidgetItem(text)
+        item.setData(QtCore.Qt.UserRole, verse_def)
+        form.verse_list_widget.setItem(row, 0, item)
+
+
+def _verses(form):
+    return [(item.data(QtCore.Qt.UserRole), item.text()) for item in form._verse_items()]
+
+
+def _to_interactive(form, lyrics):
+    form.on_mode_toggle()
+    form.interactive_editor.text_edit.setPlainText(lyrics)
+    form.interactive_editor.refresh_slides()
+
+
+def test_toggle_round_trip_and_choice_is_saved(form, settings):
+    """The lyrics survive switching modes, and the mode is remembered"""
+    verses = [('v1', 'Amazing {st}grace{/st}\n[--}{--]\nhow sweet'), ('c1', 'one\n[---]\ntwo')]
+    _set_verses(form, verses)
+    form.on_mode_toggle()
+    assert form.is_interactive and form.mode_toggle_action.isChecked()
+    assert settings.value('interactive_editor/interactive mode') is True
+    form.on_mode_toggle()
+    assert not form.is_interactive and not form.mode_toggle_action.isChecked()
+    assert settings.value('interactive_editor/interactive mode') is False
+    assert _verses(form) == verses
+
+
+def test_verses_the_editor_would_change_stay_in_classic_mode(form):
+    """A verse label the editor cannot show keeps the form in classic mode, with the lyrics untouched"""
+    verses = [('v1', 'One'), ('v1a', 'Two')]
+    _set_verses(form, verses)
+    with patch(ERROR_BOX) as mocked_error:
+        form.on_mode_toggle()
+    mocked_error.assert_called_once()
+    assert not form.is_interactive and not form.mode_toggle_action.isChecked()
+    assert _verses(form) == verses
+
+
+def test_toolbar_tools_follow_mode(form):
+    """The editing tools are only shown in interactive mode"""
+    names = ('insertSection', 'splitSlide', 'optionalSplit', 'bold', 'italic', 'formattingTags')
+    tools = [form.lyrics_toolbar.actions[name] for name in names]
+    assert [tool.isVisible() for tool in tools] == [False] * 6
+    form.on_mode_toggle()
+    assert [tool.isVisible() for tool in tools] == [True] * 6
+    assert form.mode_toggle_action.isVisible()
+
+
+@pytest.mark.parametrize('active', [True, False])
+def test_toolbar_follows_plugin_status(form, settings, active):
+    """With the plugin inactive the form is OpenLP's own, even if interactive mode was used last"""
+    settings.setValue('interactive_editor/interactive mode', True)
+    Registry().get('interactive_editor_plugin').is_active.return_value = active
+    form.show()
+    QtWidgets.QApplication.processEvents()
+    assert form.lyrics_toolbar.isVisible() is active
+    assert form.is_interactive is active
+
+
+def test_validating_uses_the_interactive_lyrics(form):
+    """Saving in interactive mode saves what is in the editor"""
+    _to_interactive(form, '[Verse 1]\nOne\n\nTwo')
+    with patch('openlp.plugins.songs.forms.editsongform.EditSongForm._validate_song', return_value=True):
+        assert form._validate_song() is True
+    assert _verses(form) == [('v1', 'One\n[--}{--]\nTwo')]
+
+
+def test_save_and_preview_uses_the_interactive_lyrics(form):
+    """Save & Preview saves what is in the editor, not the lyrics from before the edit"""
+    _set_verses(form, [('v1', 'Old')])
+    _to_interactive(form, '[Verse 1]\nNew')
+    saved = []
+    with patch.object(form, 'save_song', side_effect=lambda preview: saved.append(_verses(form))):
+        form.on_preview(form.preview_button)
+    assert saved == [[('v1', 'New')]]
+
+
+def test_lyrics_without_a_label_are_not_lost(form):
+    """Lyrics above the first label stop saving, previewing and switching modes"""
+    _to_interactive(form, 'Lost line\n\n[Verse 1]\nOne')
+    with patch(ERROR_BOX) as mocked_error, patch.object(form, 'save_song') as mocked_save:
+        assert form._validate_song() is False
+        form.on_preview(form.preview_button)
+        form.on_mode_toggle()
+    assert mocked_error.call_count == 3
+    mocked_save.assert_not_called()
+    assert form.is_interactive and form.mode_toggle_action.isChecked()
+
+
+def test_verse_order_hint_and_warnings(form):
+    """In interactive mode the order of the sections is the default, and unknown or unused sections are warned about"""
+    _to_interactive(form, '[Verse 1]\nOne\n\n[Chorus 1]\nTwo\n\n[Verse 2]\nThree')
+    form.on_verse_order_text_changed('')
+    assert form.warning_label.text() == ''
+    assert form.verse_order_edit.placeholderText() == 'V1 C1 V2'
+    form.on_verse_order_text_changed('V1 C1 V2 B1')
+    assert form.warning_label.text() == form.unknown_verses_in_order_warning
+    form.on_verse_order_text_changed('V1')
+    assert form.warning_label.text() == form.not_all_verses_used_warning
+
+
+def test_classic_mode_keeps_its_warning(form):
+    """Back in classic mode, OpenLP's own warning is shown and the hint is gone"""
+    _to_interactive(form, '[Verse 1]\nOne')
+    form.on_mode_toggle()
+    assert form.warning_label.text() == form.no_verse_order_entered_warning
+    assert form.verse_order_edit.placeholderText() == ''
+
+
+def test_overflow_warning(form):
+    """Slides that are too long are named next to the verse order warning, in interactive mode only"""
+    form.on_overflow_changed(['C1'])
+    assert 'C1' not in form.warning_label.text()
+    _to_interactive(form, '[Verse 1]\nOne\n\n[Chorus 1]\nTwo')
+    form.on_verse_order_text_changed('V1')
+    form.on_overflow_changed(['C1', 'V3'])
+    assert form.warning_label.text() == '{overflow} {order}'.format(
+        overflow=form.slide_overflow_warning.format(verses='C1, V3'), order=form.not_all_verses_used_warning)
+    form.on_overflow_changed([])
+    assert form.warning_label.text() == form.not_all_verses_used_warning
+
+
+def test_interactive_size(form, settings):
+    """Interactive mode enlarges the dialog, restores the classic size after, and remembers its own"""
+    form.resize(500, 400)
+    classic_size = form.size()
+    _to_interactive(form, '[Verse 1]\nOne')
+    assert form.size().width() > classic_size.width() and form.size().height() > classic_size.height()
+    form.on_mode_toggle()
+    assert form.size() == classic_size
+    assert not settings.value('interactive_editor/geometry').isEmpty()
+    assert not settings.value('interactive_editor/splitter').isEmpty()
+
+
+@pytest.mark.parametrize('close, restore', [('reject', True), ('close', True), ('accept', False)])
+def test_closing_ends_the_preview_link(form, close, restore):
+    """However the form is closed, it goes back to classic mode; only a saved edit stays in Preview"""
+    link = form._preview_link = MagicMock()
+    form.show()
+    _to_interactive(form, '[Verse 1]\nOne')
+    link.update.assert_called()
+    with patch.object(form, '_validate_song', return_value=True), patch.object(form, 'save_song'):
+        getattr(form, close)()
+    link.finish.assert_called_once_with(restore=restore)
+    assert form._preview_link is None and not form.is_interactive
+
+
+def test_failed_setup_leaves_the_normal_form(settings, state):
+    """If the interactive mode cannot be built, the form still works as OpenLP's own"""
+    main_window = QtWidgets.QMainWindow()
+    Registry().register('main_window', main_window)
+    Registry().register('theme_manager', MagicMock())
+    with patch('interactiveeditor.lib.editsongform.InteractiveEditorWidget', side_effect=RuntimeError):
+        form = InteractiveEditSongForm(MagicMock(), main_window, MagicMock())
+    _set_verses(form, [('v1', 'One')])
+    form.show()
+    form.on_verse_order_text_changed('')
+    assert not form.is_interactive
+    assert form.warning_label.text() == form.no_verse_order_entered_warning
+    form.reject()

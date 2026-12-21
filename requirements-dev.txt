@@ -1,0 +1,23 @@
+# Test dependencies. OpenLP itself is not on PyPI for 3.1.x: clone it into .openlp, or point OPENLP_SRC at a checkout
+# (see README.md). These are the OpenLP packages the tests import, plus the test tools.
+PyQt5>=5.12
+PyQtWebEngine
+SQLAlchemy<2.1
+alembic
+lxml
+Mako
+platformdirs
+QtAwesome
+requests
+flask
+flask-cors
+waitress
+websockets
+qrcode
+beautifulsoup4
+chardet
+packaging
+pywin32; platform_system=="Windows"
+pytest
+pytest-qt
+flake8

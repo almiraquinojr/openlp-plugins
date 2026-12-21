@@ -5,6 +5,7 @@
 | `songsync/` | The plugin. This folder is what gets copied into OpenLP.        |
 | `server/`   | A Docker server implementing the sync protocol, for local tests or the internet. |
 | `tests/`    | Tests, run against an OpenLP 3.1.x checkout.                   |
+| `installer/` | The Windows installer (Inno Setup) and its test.              |
 
 Keeps OpenLP song libraries on several computers in step through a SongSync server. Songs travel as
 OpenLyrics XML.
@@ -20,6 +21,39 @@ It installs next to an official OpenLP build: you copy a folder, nothing in Open
   [protocol](#server-protocol-v1) below.
 
 ## Install
+
+### Windows installer
+
+1. Download `SongSync-Setup-<version>.exe` from the
+   [Releases](https://github.com/river-of-life-church/openlp-syncsongs/releases) page.
+2. Close OpenLP and run the installer. It needs no administrator rights and installs for the current Windows user.
+   Windows may show *Windows protected your PC*, because the installer is not code-signed: choose *More info* >
+   *Run anyway*.
+3. Carry on with step 3 below (activate the plugin and enter the settings). Updates are installed the same way.
+
+Before copying anything, the installer backs up the plugin's database (`<data folder>\songsync\`) and OpenLP's song
+library (`<data folder>\songs\songs.sqlite`) to `%APPDATA%\openlp\songsync-backups\<date-time>\`, and keeps the
+newest 5 backups. It finds a data folder moved in *Settings > Advanced* through OpenLP's settings. In portable mode
+it cannot, so on an update it asks for the folder; with `/DATADIR="<folder>"` it is given on the command line. To
+restore a backup, close OpenLP and copy its `songsync` and `songs` folders back over the ones in the data folder.
+
+Uninstalling (*Settings > Apps > Installed apps > SongSync for OpenLP*) removes the plugin folder only; the
+databases and the backups stay (see [Uninstall](#uninstall)).
+
+To build the installer yourself, install [Inno Setup 6](https://jrsoftware.org/isinfo.php)
+(`winget install JRSoftware.InnoSetup`) and run, from the repository root:
+
+```powershell
+ISCC installer\songsync.iss
+```
+
+This writes `dist\SongSync-Setup-<version>.exe`, with the version taken from `songsync\songsyncplugin.py`.
+`installer\installer-test.ps1` builds a test copy and checks installing, backing up, updating and uninstalling in
+a temporary folder, without touching OpenLP's real data or settings. The *Windows installer* GitHub Actions
+workflow runs that test and builds the installer for every change to the plugin or the installer. Pushing a tag
+`v<version>` that matches the plugin's `__version__` also publishes the installer as a GitHub Release.
+
+### By hand
 
 OpenLP looks for community plugins in `<OS data folder>/contrib/plugins/<name>/<name>plugin.py`:
 
@@ -48,7 +82,7 @@ OpenLP looks for community plugins in `<OS data folder>/contrib/plugins/<name>/<
 
 ## Update
 
-Close OpenLP and copy the `songsync` folder again, over the old one (step 2 above). Settings, the song UUIDs and
+Run the newer [Windows installer](#windows-installer), or close OpenLP and copy the `songsync` folder again, over the old one (step 2 above). Settings, the song UUIDs and
 the sync position are kept, so the next sync carries on where the last one stopped.
 
 ## Uninstall

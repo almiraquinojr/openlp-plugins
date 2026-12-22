@@ -1,24 +1,23 @@
-# Builds and tests the Windows installer (installer/openlp-plugins.iss).
-# On a version tag (v1.0.0, ...) it also publishes a GitHub Release with OpenLP-Plugins-Setup-<version>.exe attached.
-name: Windows installer
+# Tests the plugins on macOS and Linux, and tests and builds the installers: installer/openlp-plugins.iss for Windows and
+# installer/install.sh for macOS and Linux.
+# On a version tag (v1.0.0, ...) it also publishes a GitHub Release with both attached.
+name: Installers
 
 on:
   push:
     branches: [main]
     tags: ['v*']
-    paths: ['songselect/songselect/**', 'interactive-editor/interactiveeditor/**', 'songsync/songsync/**', 'installer/**', 'LICENSE', '.github/workflows/installer.yml']
+    paths: ['songselect/**', 'interactive-editor/**', 'songsync/**', 'installer/**', 'requirements-dev.txt', 'LICENSE', '.github/workflows/installer.yml']
   pull_request:
-    paths: ['songselect/songselect/**', 'interactive-editor/interactiveeditor/**', 'songsync/songsync/**', 'installer/**', 'LICENSE', '.github/workflows/installer.yml']
+    paths: ['songselect/**', 'interactive-editor/**', 'songsync/**', 'installer/**', 'requirements-dev.txt', 'LICENSE', '.github/workflows/installer.yml']
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  build:
+  windows:
     runs-on: windows-latest
-    permissions:
-      contents: write   # to create the release on a tag
     defaults:
       run:
         shell: pwsh
@@ -28,9 +27,7 @@ jobs:
       - name: Read the installer version
         id: version
         run: |
-          $line = Select-String -Path installer/openlp-plugins.iss -Pattern '#define AppVersion "(.+)"' | Select-Object -First 1
-          if (-not $line) { throw 'No AppVersion in installer/openlp-plugins.iss' }
-          $version = $line.Matches[0].Groups[1].Value
+          $version = (Get-Content installer/VERSION -Raw).Trim()
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
             throw "Tag $env:GITHUB_REF_NAME does not match the installer version $version (expected v$version)"
           }
@@ -66,17 +63,94 @@ jobs:
           path: dist/OpenLP-Plugins-Setup-${{ steps.version.outputs.version }}.exe
           if-no-files-found: error
 
-      - name: Publish the release
-        if: github.ref_type == 'tag'
+  macos-linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'   # As OpenLP's own macOS build
+
+      - name: Install PyQt5
+        run: python3 -m pip install PyQt5
+
+      - name: Test the installer
         env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-          EXE: dist/OpenLP-Plugins-Setup-${{ steps.version.outputs.version }}.exe
+          REQUIRE_QT: 1
+        # On macOS, with the bash 3.2 its users have
+        run: /bin/bash installer/install-test.sh
+
+      - name: Build the archive
+        if: matrix.os == 'ubuntu-latest'
+        run: bash installer/build-tar.sh
+
+      - uses: actions/upload-artifact@v7
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          name: OpenLP-Plugins-macOS-Linux
+          path: dist/OpenLP-Plugins-*.tar.gz
+          if-no-files-found: error
+
+  plugins:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install Qt's system libraries
+        if: runner.os == 'Linux'
         run: |
-          gh release view $env:TAG *> $null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:TAG $env:EXE --clobber
-          } else {
-            gh release create $env:TAG $env:EXE --title "OpenLP Plugins $env:TAG" --generate-notes --verify-tag
-          }
-          if ($LASTEXITCODE -ne 0) { throw "gh release failed ($LASTEXITCODE)" }
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libegl1 libgl1 libglib2.0-0 libdbus-1-3 libfontconfig1 \
+            libxkbcommon0 libnss3 libasound2t64 libxcomposite1 libxdamage1 libxrandr2 libxtst6 libxi6 libxkbfile1
+
+      - name: Install OpenLP and the test dependencies
+        run: |
+          git clone --depth 1 --branch 3.1.7 https://gitlab.com/openlp/openlp.git .openlp
+          python -m pip install -r requirements-dev.txt
+
+      - name: Test the plugins
+        run: |
+          failed=0
+          for plugin in songselect interactive-editor songsync; do
+            (cd "$plugin" && python -m pytest) || failed=1
+          done
+          exit $failed
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [windows, macos-linux, plugins]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish the release
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "OpenLP Plugins $TAG" --generate-notes --verify-tag
+          fi

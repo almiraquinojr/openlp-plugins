@@ -1,7 +1,8 @@
 ; OpenLP Plugins - Windows installer (Inno Setup 6) for the plugins in this repository.
 ;
 ; Build from the repository root:   ISCC installer\openlp-plugins.iss
-; The installer has its own version, AppVersion below. The plugins' versions are read from their code.
+; The installer has its own version, in the VERSION file it shares with install.sh, the macOS and Linux installer.
+; The plugins' versions are read from their code.
 ;
 ; The installer:
 ;   * installs for the current user only (no administrator rights), into the folder OpenLP 3.1.x loads community
@@ -25,9 +26,12 @@
 ;                            Software\OpenLP\OpenLP\advanced. For installer-test.ps1.
 
 #define AppName "OpenLP Plugins"
-#ifndef AppVersion
-  #define AppVersion "1.0.0"
+#define VersionFile FileOpen(AddBackslash(SourcePath) + "VERSION")
+#if !VersionFile
+  #error Cannot open the VERSION file
 #endif
+#define AppVersion Trim(FileRead(VersionFile))
+#expr FileClose(VersionFile)
 ; installer-test.ps1 builds with its own IDs, so its test installs never replace a real install's entry in
 ; Installed apps.
 #ifndef AppId

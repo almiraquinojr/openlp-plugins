@@ -29,7 +29,24 @@ close OpenLP and copy its `songsync` and `songs` folders back over the ones in t
 For unattended installs, add `/VERYSILENT /COMPONENTS="songselect,interactiveeditor,songsync"` with the plugins to have;
 without `/COMPONENTS` the plugins already installed are updated.
 
-**By hand, or on macOS and Linux:** close OpenLP and copy the plugin's folder (`songselect/songselect`,
+**macOS and Linux:** close OpenLP, download `OpenLP-Plugins-<version>.tar.gz` from this repository's Releases page, and
+run this in a terminal, in the folder it was downloaded to:
+
+```sh
+tar -xzf OpenLP-Plugins-*.tar.gz
+bash OpenLP-Plugins-*/install.sh
+```
+
+It asks which plugins you want, and does the same as the Windows installer: run a newer one to update, or the same one
+to change your choice. Do not use `sudo`. `install.sh --uninstall` removes the plugins, `--show` shows the folders it
+uses, and `--help` lists the other options, such as `--data-dir` for a portable OpenLP. For unattended installs, use
+`--unattended`, or `--plugins songselect,interactiveeditor,songsync` with the plugins to have.
+
+The backups are in `~/Library/Application Support/openlp/songsync-backups/` on macOS and
+`~/.local/share/openlp/songsync-backups/` on Linux. OpenLP's Flatpak is found when it is the only OpenLP; otherwise add
+`--flatpak`. The OpenLP that Debian or Ubuntu comes with can be older than the 3.1.7 the plugins need.
+
+**By hand:** close OpenLP and copy the plugin's folder (`songselect/songselect`,
 `interactive-editor/interactiveeditor` or `songsync/songsync`) into OpenLP's community plugins folder:
 
 | OS      | Folder                                                       |
@@ -37,6 +54,7 @@ without `/COMPONENTS` the plugins already installed are updated.
 | Windows | `%APPDATA%\openlp\data\contrib\plugins\`                     |
 | macOS   | `~/Library/Application Support/openlp/Data/contrib/plugins/` |
 | Linux   | `~/.local/share/openlp/contrib/plugins/`                     |
+| Flatpak | `~/.var/app/<OpenLP's ID>/data/openlp/contrib/plugins/`      |
 
 This is always the OS data folder, even when the data location was moved in *Settings > Advanced* or OpenLP runs in
 portable mode.
@@ -65,16 +83,19 @@ With OpenLP closed:
 
 - `.venv\Scripts\python tests\openlp_session.py` starts a real OpenLP with all three plugins, in a temporary folder, and
   imports a song. `interactive-editor\tests\openlp_session.py` does the same for editing one.
-- `pwsh installer\installer-test.ps1` checks the installer in a temporary folder.
+- `pwsh installer\installer-test.ps1` checks the Windows installer in a temporary folder.
+- `bash installer/install-test.sh` does so for the macOS and Linux installer. It needs one of those, or WSL.
 
-To build the installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php)
+To build the Windows installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php)
 (`winget install JRSoftware.InnoSetup`) and run `ISCC installer\openlp-plugins.iss`, which writes it to `dist\`.
+`bash installer/build-tar.sh` builds the archive for macOS and Linux there.
 
 ### Releasing
 
-The plugins and the installer have their own versions. For a release, raise `__version__` in each plugin that changed
-(`<name>plugin.py`) and `AppVersion` in `installer/openlp-plugins.iss`, commit and push, then push a tag with the
-installer's version. GitHub tests and builds the installer (`.github/workflows/installer.yml`) and publishes it:
+The plugins and the installers have their own versions. For a release, raise `__version__` in each plugin that changed
+(`<name>plugin.py`) and the one in `installer/VERSION`, which both installers use, commit and push, then push a tag
+with the installers' version. GitHub tests the plugins, tests and builds the installers
+(`.github/workflows/installer.yml`) and publishes them:
 
 ```powershell
 git tag v1.0.0

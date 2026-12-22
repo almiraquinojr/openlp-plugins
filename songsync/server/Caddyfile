@@ -1,0 +1,15 @@
+# HTTPS front for the SongSync server (compose.prod.yaml). Caddy gets and renews the certificate for
+# SONGSYNC_DOMAIN by itself, and redirects http:// to https://.
+{$SONGSYNC_DOMAIN} {
+	encode gzip
+	request_body {
+		max_size 10MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+	reverse_proxy songsync:8080
+}

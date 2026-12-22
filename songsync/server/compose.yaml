@@ -1,0 +1,20 @@
+services:
+  songsync:
+    build: .
+    image: songsync-test-server
+    environment:
+      # Change this, and enter the same value in OpenLP > Settings > SongSync > API token.
+      SONGSYNC_TOKEN: dev-token
+      # Allows the short token above. Only for a server that the internet cannot reach: see compose.prod.yaml.
+      SONGSYNC_LOCAL_TESTING: "1"
+      # The admin pages at http://localhost:8080/admin, where computer tokens are made. Change it too.
+      SONGSYNC_ADMIN_PASSWORD: dev-admin
+    ports:
+      # Reachable from the local network. For this computer only, use "127.0.0.1:8080:8080".
+      - "8080:8080"
+    volumes:
+      - songsync-data:/data
+    restart: unless-stopped
+
+volumes:
+  songsync-data:

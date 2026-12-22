@@ -1,0 +1,82 @@
+# Builds and tests the Windows installer (installer/songsync.iss).
+# On a version tag (v0.4.0, ...) it also publishes a GitHub Release with SongSync-Setup-<version>.exe attached.
+name: Windows installer
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths: ['songsync/**', 'installer/**', 'LICENSE', '.github/workflows/installer.yml']
+  pull_request:
+    paths: ['songsync/**', 'installer/**', 'LICENSE', '.github/workflows/installer.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write   # to create the release on a tag
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read the plugin version
+        id: version
+        run: |
+          $line = Select-String -Path songsync/songsyncplugin.py -Pattern "^__version__ = '(.+)'" | Select-Object -First 1
+          if (-not $line) { throw 'No __version__ in songsync/songsyncplugin.py' }
+          $version = $line.Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME does not match the plugin version $version (expected v$version)"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Install Inno Setup
+        run: |
+          function Find-Iscc {
+            Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup*\ISCC.exe", "$env:ProgramFiles\Inno Setup*\ISCC.exe" `
+              -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          }
+          $iscc = Find-Iscc
+          if (-not $iscc) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "choco install innosetup failed ($LASTEXITCODE)" }
+            $iscc = Find-Iscc
+          }
+          if (-not $iscc) { throw 'ISCC.exe not found after installing Inno Setup' }
+          Write-Host "Using $iscc"
+          "ISCC=$iscc" >> $env:GITHUB_ENV
+
+      - name: Test the installer
+        run: ./installer/installer-test.ps1 -Iscc $env:ISCC
+
+      - name: Build the installer
+        run: |
+          & $env:ISCC installer/songsync.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SongSync-Setup-${{ steps.version.outputs.version }}
+          path: dist/SongSync-Setup-${{ steps.version.outputs.version }}.exe
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          EXE: dist/SongSync-Setup-${{ steps.version.outputs.version }}.exe
+        run: |
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG $env:EXE --clobber
+          } else {
+            gh release create $env:TAG $env:EXE --title "SongSync $env:TAG" --generate-notes --verify-tag
+          }
+          if ($LASTEXITCODE -ne 0) { throw "gh release failed ($LASTEXITCODE)" }

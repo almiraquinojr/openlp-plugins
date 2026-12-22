@@ -11,7 +11,6 @@ It installs next to an official OpenLP build: you copy a folder, nothing in Open
 |----------------------|----------------------------------------------------------|
 | `interactiveeditor/` | The plugin. This folder is what gets copied into OpenLP. |
 | `tests/`             | Tests, run against an OpenLP 3.1.x checkout.             |
-| `installer/`         | The Windows installer (Inno Setup) and its test.         |
 
 ## Requirements
 
@@ -22,23 +21,7 @@ It installs next to an official OpenLP build: you copy a folder, nothing in Open
 
 ## Install
 
-**Windows installer:** download `InteractiveEditor-Setup-<version>.exe` from the
-[Releases](https://github.com/river-of-life-church/openlp-interactive-editor/releases) page, close OpenLP and run it. It
-needs no administrator rights.
-Windows may show *Windows protected your PC*, because the installer is not code-signed: choose *More info* >
-*Run anyway*. To build it, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run
-`ISCC installer\interactiveeditor.iss`, which writes it to `dist\`.
-
-**By hand:** close OpenLP and copy the `interactiveeditor` folder into OpenLP's community plugins folder:
-
-| OS      | Folder                                                       |
-|---------|--------------------------------------------------------------|
-| Windows | `%APPDATA%\openlp\data\contrib\plugins\`                     |
-| macOS   | `~/Library/Application Support/openlp/Data/contrib/plugins/` |
-| Linux   | `~/.local/share/openlp/contrib/plugins/`                     |
-
-This is always the OS data folder, even when the data location was moved in *Settings > Advanced* or OpenLP runs in
-portable mode.
+See [the main README](../README.md#install).
 
 The plugin is active from the first start. To get OpenLP's normal song editor back, set *Interactive Song Editor* to
 *Inactive* in *Settings > Manage Plugins*, or uninstall the plugin (delete its folder). Songs are saved in OpenLP's own
@@ -75,27 +58,7 @@ in OpenLP's log.
 
 ## Development
 
-The tests import OpenLP from a source checkout in `.openlp` (or the folder named by `OPENLP_SRC`):
-
-```powershell
-git clone --branch 3.1.7 https://gitlab.com/openlp/openlp.git .openlp
-python -m venv .venv
-.venv\Scripts\pip install -r requirements-dev.txt
-$env:QT_QPA_PLATFORM='offscreen'; .venv\Scripts\python -m pytest; $env:QT_QPA_PLATFORM=$null
-.venv\Scripts\flake8 interactiveeditor tests
-```
+Set up the environment and run the tests as described in [the main README](../README.md#development).
 
 `python tests\openlp_session.py` starts a real OpenLP from that checkout with the plugin installed, in a temporary
 folder with its own settings, and edits a song from start to finish. Close OpenLP first; it takes about half a minute.
-`pwsh installer\installer-test.ps1` checks the installer in a temporary folder.
-
-### Releasing
-
-GitHub builds and tests the installer when the plugin or the installer changes on `main` or in a pull request
-(`.github/workflows/installer.yml`). To publish a release with the installer attached, set `__version__` in
-`interactiveeditor/interactiveeditorplugin.py`, commit and push it, then push a tag with the same version:
-
-```powershell
-git tag v0.2.1
-git push origin v0.2.1
-```

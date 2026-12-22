@@ -22,7 +22,7 @@
 Test fixtures for the SongSync plugin.
 
 The tests run against OpenLP's own code. If ``openlp`` is not importable, the OpenLP 3.1.x checkout named by
-the ``OPENLP_SRC`` environment variable (default: an ``openlp`` folder next to this repository) is used.
+the ``OPENLP_SRC`` environment variable (default: ``.openlp`` at the root) is used.
 The fixtures below are trimmed copies of the ones in OpenLP's ``tests/conftest.py``.
 """
 import os
@@ -36,7 +36,7 @@ import pytest
 try:
     import openlp  # noqa: F401
 except ImportError:
-    openlp_src = Path(os.environ.get('OPENLP_SRC', Path(__file__).resolve().parents[2] / 'openlp'))
+    openlp_src = Path(os.environ.get('OPENLP_SRC', Path(__file__).resolve().parents[2] / '.openlp'))
     if not (openlp_src / 'openlp' / '__init__.py').is_file():
         raise pytest.UsageError(f'OpenLP source not found at {openlp_src}. Set OPENLP_SRC to an OpenLP 3.1.x '
                                 'checkout.')

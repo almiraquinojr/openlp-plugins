@@ -1,0 +1,509 @@
+; OpenLP Plugins - Windows installer (Inno Setup 6) for the plugins in this repository.
+;
+; Build from the repository root:   ISCC installer\openlp-plugins.iss
+; The installer has its own version, AppVersion below. The plugins' versions are read from their code.
+;
+; The installer:
+;   * installs for the current user only (no administrator rights), into the folder OpenLP 3.1.x loads community
+;     plugins from: %APPDATA%\openlp\data\contrib\plugins\<plugin>;
+;   * lets the user choose the plugins. The ones already there are ticked, or all of them on a first install.
+;     Unticking an installed plugin removes its code;
+;   * waits for OpenLP to be closed;
+;   * before copying anything, backs up SongSync's database (<data folder>\songsync\) and OpenLP's song library
+;     (<data folder>\songs\songs.sqlite) to %APPDATA%\openlp\songsync-backups\<date-time>\, keeping the newest few;
+;   * replaces each plugin's code as a whole, so files dropped by a newer version do not linger;
+;   * takes over from the separate SongSync and Interactive Song Editor installers: their entries in Installed apps
+;     are removed, as uninstalling through them would remove a plugin this installer manages.
+; The uninstaller removes the plugins only. It never touches the databases, the settings or the backups.
+;
+; Command-line parameters (besides Inno Setup's own, such as /SILENT, /VERYSILENT and /DIR=):
+;   /COMPONENTS="songsync,songselect"   The plugins to have installed: songselect, interactiveeditor, songsync.
+;                            Others are removed. Without it, a silent install updates the plugins already there.
+;   /DATADIR="<folder>"      OpenLP's data folder, when it cannot be found on its own (portable mode).
+;   /BACKUPDIR="<folder>"    Where to put the backups instead of %APPDATA%\openlp\songsync-backups.
+;   /OPENLPREGKEY="<key>"    The HKEY_CURRENT_USER key to read the data path from, instead of
+;                            Software\OpenLP\OpenLP\advanced. For installer-test.ps1.
+
+#define AppName "OpenLP Plugins"
+#ifndef AppVersion
+  #define AppVersion "1.0.0"
+#endif
+; installer-test.ps1 builds with its own IDs, so its test installs never replace a real install's entry in
+; Installed apps.
+#ifndef AppId
+  #define AppId "{{D46B1F0E-92C7-4A35-8E1D-6B70C5A9F324}"
+#endif
+; The separate installers this one replaces
+#ifndef OldSongSyncId
+  #define OldSongSyncId "{5B1E7C2A-8F3D-4E6B-9A41-2C7D0E9F6B13}"
+#endif
+#ifndef OldEditorId
+  #define OldEditorId "{A3D0B6B5-6E0C-4B0E-8C55-0F5E7B9D2C41}"
+#endif
+
+#define Root AddBackslash(SourcePath) + "..\"
+#define SongSelectSource Root + "songselect\songselect"
+#define EditorSource Root + "interactive-editor\interactiveeditor"
+#define SongSyncSource Root + "songsync\songsync"
+
+; ReadPluginVersion: sets PluginVersion from the __version__ line in PluginFile
+#define public PluginFile ""
+#define public PluginVersion ""
+#define public VersionHandle 0
+#sub ReadVersionLine
+  #define Line FileRead(VersionHandle)
+  #if Pos("__version__ = '", Line) == 1
+    #define public PluginVersion Copy(Line, 16, RPos("'", Line) - 16)
+  #endif
+#endsub
+#sub ReadPluginVersion
+  #define public PluginVersion ""
+  #define public VersionHandle FileOpen(PluginFile)
+  #if !VersionHandle
+    #error Cannot open a plugin's code to read its version
+  #endif
+  #for {0; PluginVersion == "" && !FileEof(VersionHandle); 0} ReadVersionLine
+  #expr FileClose(VersionHandle)
+  #if PluginVersion == ""
+    #error No __version__ line found in a plugin's code
+  #endif
+#endsub
+#define public PluginFile SongSelectSource + "\songselectplugin.py"
+#expr ReadPluginVersion
+#define SongSelectVersion PluginVersion
+#define public PluginFile EditorSource + "\interactiveeditorplugin.py"
+#expr ReadPluginVersion
+#define EditorVersion PluginVersion
+#define public PluginFile SongSyncSource + "\songsyncplugin.py"
+#expr ReadPluginVersion
+#define SongSyncVersion PluginVersion
+
+[Setup]
+AppId={#AppId}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppVerName={#AppName} {#AppVersion}
+AppPublisher=River of Life Church
+DefaultDirName={userappdata}\openlp\data\contrib
+UninstallFilesDir={app}\uninstall
+DisableDirPage=yes
+DisableProgramGroupPage=yes
+DisableReadyPage=no
+AlwaysShowComponentsList=yes
+PrivilegesRequired=lowest
+UsePreviousAppDir=no
+UsePreviousSetupType=no
+Uninstallable=yes
+UninstallDisplayName={#AppName}
+OutputDir=..\dist
+OutputBaseFilename=OpenLP-Plugins-Setup-{#AppVersion}
+LicenseFile=..\LICENSE
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+SetupLogging=yes
+VersionInfoVersion={#AppVersion}
+
+[Messages]
+WizardSelectComponents=Choose Plugins
+SelectComponentsDesc=Which plugins do you want in OpenLP?
+SelectComponentsLabel2=Tick the plugins you want. Unticking an installed plugin removes it; your songs and settings are kept.
+NoUninstallWarningTitle=Remove Plugins
+NoUninstallWarning=These plugins are installed and will be removed:%n%n%1%n%nYour songs and settings are kept. Do you want to continue?
+
+[Types]
+Name: "custom"; Description: "Custom"; Flags: iscustom
+
+[Components]
+Name: "songselect"; Description: "SongSelect in Your Browser {#SongSelectVersion} - import songs from CCLI SongSelect"; Types: custom
+Name: "interactiveeditor"; Description: "Interactive Song Editor {#EditorVersion} - edit lyrics next to their slides"; Types: custom
+Name: "songsync"; Description: "SongSync {#SongSyncVersion} - keep songs the same on several computers"; Types: custom
+
+[InstallDelete]
+; The code is replaced as a whole when a plugin is updated, and removed when it was unticked.
+Type: files; Name: "{app}\plugins\songselect\*.py"
+Type: filesandordirs; Name: "{app}\plugins\songselect\lib"
+Type: filesandordirs; Name: "{app}\plugins\songselect\__pycache__"
+Type: files; Name: "{app}\plugins\interactiveeditor\*.py"
+Type: filesandordirs; Name: "{app}\plugins\interactiveeditor\lib"
+Type: filesandordirs; Name: "{app}\plugins\interactiveeditor\__pycache__"
+Type: files; Name: "{app}\plugins\songsync\*.py"
+Type: filesandordirs; Name: "{app}\plugins\songsync\lib"
+Type: filesandordirs; Name: "{app}\plugins\songsync\__pycache__"
+
+[Files]
+Source: "{#SongSelectSource}\*"; DestDir: "{app}\plugins\songselect"; Components: songselect; Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
+Source: "{#EditorSource}\*"; DestDir: "{app}\plugins\interactiveeditor"; Components: interactiveeditor; Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
+Source: "{#SongSyncSource}\*"; DestDir: "{app}\plugins\songsync"; Components: songsync; Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
+
+[UninstallDelete]
+; Byte code OpenLP's Python wrote while the plugins were in use.
+Type: filesandordirs; Name: "{app}\plugins\songselect\__pycache__"
+Type: filesandordirs; Name: "{app}\plugins\songselect\lib\__pycache__"
+Type: dirifempty; Name: "{app}\plugins\songselect\lib"
+Type: dirifempty; Name: "{app}\plugins\songselect"
+Type: filesandordirs; Name: "{app}\plugins\interactiveeditor\__pycache__"
+Type: filesandordirs; Name: "{app}\plugins\interactiveeditor\lib\__pycache__"
+Type: dirifempty; Name: "{app}\plugins\interactiveeditor\lib"
+Type: dirifempty; Name: "{app}\plugins\interactiveeditor"
+Type: filesandordirs; Name: "{app}\plugins\songsync\__pycache__"
+Type: filesandordirs; Name: "{app}\plugins\songsync\lib\__pycache__"
+Type: dirifempty; Name: "{app}\plugins\songsync\lib"
+Type: dirifempty; Name: "{app}\plugins\songsync"
+
+[Code]
+const
+  MaxBackups = 5;
+  DefaultOpenLPRegKey = 'Software\OpenLP\OpenLP\advanced';
+
+{ ---- OpenLP running? ------------------------------------------------------------------------------- }
+
+function IsOpenLPRunning(): Boolean;
+var
+  Locator, Service, Processes: Variant;
+begin
+  Result := False;
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Locator.ConnectServer('.', 'root\CIMV2');
+    Processes := Service.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name = ''OpenLP.exe''');
+    Result := Processes.Count > 0;
+  except
+    Log('Could not check whether OpenLP is running: ' + GetExceptionMessage);
+  end;
+end;
+
+{ ---- OpenLP's data folder ------------------------------------------------------------------------- }
+
+{ Decodes a JSON string literal whose opening quote is at S[I]; on return I is just past its closing quote. }
+function ReadJsonString(const S: String; var I: Integer): String;
+var
+  C: Char;
+begin
+  Result := '';
+  I := I + 1;
+  while (I <= Length(S)) and (S[I] <> '"') do
+  begin
+    C := S[I];
+    if (C = '\') and (I < Length(S)) then
+    begin
+      I := I + 1;
+      C := S[I];
+      case C of
+        'n': C := #10;
+        'r': C := #13;
+        't': C := #9;
+        'b': C := #8;
+        'f': C := #12;
+        'u':
+          begin
+            C := Chr(StrToInt('$' + Copy(S, I + 1, 4)));
+            I := I + 4;
+          end;
+      end;
+    end;
+    Result := Result + C;
+    I := I + 1;
+  end;
+  I := I + 1;
+end;
+
+// OpenLP 3 saves a moved data folder as JSON, such as
+//   {"parts": ["D:\\", "Church Data", "OpenLP"], "json_meta": {"class": "Path", "version": 1}}
+// Older versions saved a plain path. Returns '' if the value cannot be read.
+function DataPathFromSetting(const Value: String): String;
+var
+  I: Integer;
+  Part: String;
+begin
+  Result := '';
+  if (Value = '') or (Value[1] <> '{') then
+  begin
+    Result := Value;
+    Exit;
+  end;
+  I := Pos('"parts"', Value);
+  if I = 0 then
+    Exit;
+  I := I + Length('"parts"');
+  while (I <= Length(Value)) and (Value[I] <> '[') do
+    I := I + 1;
+  while (I <= Length(Value)) and (Value[I] <> ']') do
+  begin
+    if Value[I] = '"' then
+    begin
+      Part := ReadJsonString(Value, I);
+      if Result = '' then
+        Result := Part
+      else
+        Result := AddBackslash(Result) + Part;
+    end
+    else
+      I := I + 1;
+  end;
+end;
+
+function FindDataFolder(): String;
+var
+  RegKey, Value: String;
+begin
+  Result := ExpandConstant('{param:DATADIR}');
+  if Result <> '' then
+  begin
+    Log('Data folder from /DATADIR: ' + Result);
+    Exit;
+  end;
+  RegKey := ExpandConstant('{param:OPENLPREGKEY|' + DefaultOpenLPRegKey + '}');
+  if RegQueryStringValue(HKEY_CURRENT_USER, RegKey, 'data path', Value) and (Value <> '') then
+  begin
+    Result := DataPathFromSetting(Value);
+    if Result <> '' then
+    begin
+      Log('Data folder from OpenLP''s settings: ' + Result);
+      Exit;
+    end;
+    Log('Could not read OpenLP''s data path setting: ' + Value);
+  end;
+  Result := ExpandConstant('{userappdata}\openlp\data');
+  Log('Data folder (default): ' + Result);
+end;
+
+function HasDatabases(const DataFolder: String): Boolean;
+begin
+  Result := FileExists(AddBackslash(DataFolder) + 'songsync\songsync.sqlite') or
+            FileExists(AddBackslash(DataFolder) + 'songs\songs.sqlite');
+end;
+
+{ ---- Backup -------------------------------------------------------------------------------------- }
+
+function CopyMatching(const SourceDir, Pattern, DestDir: String): Integer;
+var
+  Found: TFindRec;
+begin
+  Result := 0;
+  if FindFirst(AddBackslash(SourceDir) + Pattern, Found) then
+  try
+    repeat
+      if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+      begin
+        if not ForceDirectories(DestDir) then
+          RaiseException('Cannot create ' + DestDir);
+        if not FileCopy(AddBackslash(SourceDir) + Found.Name, AddBackslash(DestDir) + Found.Name, False) then
+          RaiseException('Cannot copy ' + AddBackslash(SourceDir) + Found.Name);
+        Result := Result + 1;
+      end;
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+procedure PruneBackups(const BackupRoot: String);
+var
+  Found: TFindRec;
+  Names: TStringList;
+  I: Integer;
+begin
+  Names := TStringList.Create;
+  try
+    if FindFirst(AddBackslash(BackupRoot) + '*', Found) then
+    try
+      repeat
+        if ((Found.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) and (Found.Name <> '.') and (Found.Name <> '..') then
+          Names.Add(Found.Name);
+      until not FindNext(Found);
+    finally
+      FindClose(Found);
+    end;
+    { The names are yyyy-mm-dd-hhnnss, so sorting them sorts by age. }
+    Names.Sort;
+    for I := 0 to Names.Count - 1 - MaxBackups do
+    begin
+      Log('Removing old backup ' + Names[I]);
+      DelTree(AddBackslash(BackupRoot) + Names[I], True, True, True);
+    end;
+  finally
+    Names.Free;
+  end;
+end;
+
+{ Copies the databases to a new backup folder. Returns the folder, or '' when there was nothing to back up. }
+function BackUpDatabases(const DataFolder: String): String;
+var
+  BackupRoot, Target: String;
+  Copied: Integer;
+begin
+  Result := '';
+  if not HasDatabases(DataFolder) then
+    Exit;
+  BackupRoot := ExpandConstant('{param:BACKUPDIR|{userappdata}\openlp\songsync-backups}');
+  Target := AddBackslash(BackupRoot) + GetDateTimeString('yyyy-mm-dd-hhnnss', '-', '-');
+  { Same layout as the data folder, so restoring means copying these folders back over it. }
+  Copied := CopyMatching(AddBackslash(DataFolder) + 'songsync', '*', AddBackslash(Target) + 'songsync');
+  Copied := Copied + CopyMatching(AddBackslash(DataFolder) + 'songs', 'songs.sqlite*', AddBackslash(Target) + 'songs');
+  SaveStringToFile(AddBackslash(Target) + 'README.txt',
+    'Backup made by the OpenLP Plugins installer before installing version {#AppVersion}.' + #13#10 +
+    'Data folder: ' + DataFolder + #13#10 + #13#10 +
+    'To restore: close OpenLP, then copy the songsync and songs folders here over the ones in the data folder.' + #13#10,
+    False);
+  Log(Format('Backed up %d file(s) to %s', [Copied, Target]));
+  PruneBackups(BackupRoot);
+  Result := Target;
+end;
+
+{ ---- Install steps ------------------------------------------------------------------------------- }
+
+var
+  BackupFolder: String;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  DataFolder: String;
+  Upgrading: Boolean;
+begin
+  Result := '';
+
+  while IsOpenLPRunning() do
+  begin
+    if WizardSilent() then
+    begin
+      Result := 'OpenLP is running. Close OpenLP and run the installer again.';
+      Exit;
+    end;
+    if MsgBox('OpenLP is running. Close OpenLP, then press Retry.', mbError, MB_RETRYCANCEL) = IDCANCEL then
+    begin
+      Result := 'OpenLP is still running. Close OpenLP and run the installer again.';
+      Exit;
+    end;
+  end;
+
+  DataFolder := FindDataFolder();
+  Upgrading := FileExists(ExpandConstant('{app}\plugins\songsync\songsyncplugin.py'));
+  if Upgrading and not HasDatabases(DataFolder) and not WizardSilent() then
+  begin
+    { The plugin was in use, so its database should exist: the data folder is probably elsewhere (portable mode). }
+    if MsgBox('No OpenLP song database was found in' + #13#10 + DataFolder + #13#10 + #13#10 +
+              'Choose OpenLP''s data folder so it can be backed up?', mbConfirmation, MB_YESNO) = IDYES then
+    begin
+      if BrowseForFolder('Choose OpenLP''s data folder (the one with the songs and songsync folders):',
+                         DataFolder, False) then
+        Log('Data folder chosen: ' + DataFolder);
+    end;
+  end;
+
+  try
+    BackupFolder := BackUpDatabases(DataFolder);
+    if BackupFolder = '' then
+      Log('Nothing to back up in ' + DataFolder);
+  except
+    Log('Backup failed: ' + GetExceptionMessage);
+    if WizardSilent() then
+      Result := 'Could not back up the song databases: ' + GetExceptionMessage
+    else if MsgBox('Could not back up the song databases:' + #13#10 + GetExceptionMessage + #13#10 + #13#10 +
+                   'Install without a backup?', mbError, MB_YESNO or MB_DEFBUTTON2) = IDNO then
+      Result := 'Installation cancelled: the song databases could not be backed up.';
+  end;
+end;
+
+{ ---- Choosing plugins ----------------------------------------------------------------------------- }
+
+// Not {app}: that is not known yet when the wizard is set up
+function IsPluginInstalled(const Name: String): Boolean;
+begin
+  Result := FileExists(AddBackslash(WizardDirValue) + 'plugins\' + Name + '\' + Name + 'plugin.py');
+end;
+
+{ Ticks what is installed already, or everything on a first install. }
+procedure TickInstalledPlugins();
+var
+  Names: TArrayOfString;
+  I: Integer;
+  Any: Boolean;
+begin
+  Names := ['songselect', 'interactiveeditor', 'songsync'];
+  Any := False;
+  for I := 0 to GetArrayLength(Names) - 1 do
+    Any := Any or IsPluginInstalled(Names[I]);
+  for I := 0 to GetArrayLength(Names) - 1 do
+    if IsPluginInstalled(Names[I]) or not Any then
+      WizardSelectComponents(Names[I])
+    else
+      WizardSelectComponents('!' + Names[I]);
+end;
+
+procedure InitializeWizard();
+begin
+  { /COMPONENTS= is an explicit choice }
+  if ExpandConstant('{param:COMPONENTS|-}') = '-' then
+    TickInstalledPlugins();
+end;
+
+function RemovedPlugin(const Name, Title: String): String;
+begin
+  Result := '';
+  if IsPluginInstalled(Name) and not WizardIsComponentSelected(Name) then
+    Result := '      ' + Title + #13#10;
+end;
+
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo,
+  MemoGroupInfo, MemoTasksInfo: String): String;
+var
+  Removed: String;
+begin
+  Result := MemoComponentsInfo;
+  Removed := RemovedPlugin('songselect', 'SongSelect in Your Browser') +
+             RemovedPlugin('interactiveeditor', 'Interactive Song Editor') +
+             RemovedPlugin('songsync', 'SongSync');
+  if Removed <> '' then
+    Result := Result + NewLine + NewLine + 'Will be removed:' + NewLine + Removed;
+end;
+
+{ ---- The separate installers ---------------------------------------------------------------------- }
+
+{ Removes a plugin's own uninstaller and its entry in Installed apps, if that entry is for this very folder. }
+procedure RetireOldInstaller(const Name, OldAppId: String);
+var
+  Folder, Key, Location: String;
+begin
+  Folder := ExpandConstant('{app}\plugins\') + Name;
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' + OldAppId + '_is1';
+  if RegQueryStringValue(HKEY_CURRENT_USER, Key, 'InstallLocation', Location) and
+     (CompareText(RemoveBackslashUnlessRoot(Location), Folder) = 0) then
+  begin
+    Log('Taking over from the separate installer of ' + Name);
+    RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, Key);
+    DelTree(Folder + '\unins*', False, True, False);
+  end;
+  { Only goes when empty: after the plugin was unticked }
+  RemoveDir(Folder);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    RetireOldInstaller('songsync', '{#OldSongSyncId}');
+    RetireOldInstaller('interactiveeditor', '{#OldEditorId}');
+    RemoveDir(ExpandConstant('{app}\plugins\songselect'));
+  end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+var
+  Text: String;
+begin
+  if CurPageID <> wpFinished then
+    Exit;
+  Text := 'Your choice of plugins has been installed. Start OpenLP to use them.';
+  if WizardIsComponentSelected('songselect') then
+    Text := Text + #13#10 + #13#10 + 'SongSelect: choose File > Import > CCLI SongSelect.';
+  if WizardIsComponentSelected('interactiveeditor') then
+    Text := Text + #13#10 + #13#10 + 'Interactive Song Editor: edit a song, and choose Interactive at the right of the tabs.';
+  if WizardIsComponentSelected('songsync') then
+    Text := Text + #13#10 + #13#10 + 'SongSync, the first time: set it to Active in Settings > Manage Plugins, then ' +
+      'enter the server in Settings > Configure OpenLP > SongSync.';
+  if BackupFolder <> '' then
+    Text := Text + #13#10 + #13#10 + 'The song databases were backed up to:' + #13#10 + BackupFolder;
+  WizardForm.FinishedLabel.Caption := Text;
+  WizardForm.FinishedLabel.Height := WizardForm.FinishedPage.ClientHeight - WizardForm.FinishedLabel.Top;
+end;

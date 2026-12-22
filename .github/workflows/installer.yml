@@ -1,14 +1,14 @@
-# Builds and tests the Windows installer (installer/interactiveeditor.iss).
-# On a version tag (v0.2.1, ...) it also publishes a GitHub Release with InteractiveEditor-Setup-<version>.exe attached.
+# Builds and tests the Windows installer (installer/openlp-plugins.iss).
+# On a version tag (v1.0.0, ...) it also publishes a GitHub Release with OpenLP-Plugins-Setup-<version>.exe attached.
 name: Windows installer
 
 on:
   push:
     branches: [main]
     tags: ['v*']
-    paths: ['interactiveeditor/**', 'installer/**', 'LICENSE', '.github/workflows/installer.yml']
+    paths: ['songselect/songselect/**', 'interactive-editor/interactiveeditor/**', 'songsync/songsync/**', 'installer/**', 'LICENSE', '.github/workflows/installer.yml']
   pull_request:
-    paths: ['interactiveeditor/**', 'installer/**', 'LICENSE', '.github/workflows/installer.yml']
+    paths: ['songselect/songselect/**', 'interactive-editor/interactiveeditor/**', 'songsync/songsync/**', 'installer/**', 'LICENSE', '.github/workflows/installer.yml']
   workflow_dispatch:
 
 permissions:
@@ -25,14 +25,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Read the plugin version
+      - name: Read the installer version
         id: version
         run: |
-          $line = Select-String -Path interactiveeditor/interactiveeditorplugin.py -Pattern "^__version__ = '(.+)'" | Select-Object -First 1
-          if (-not $line) { throw 'No __version__ in interactiveeditor/interactiveeditorplugin.py' }
+          $line = Select-String -Path installer/openlp-plugins.iss -Pattern '#define AppVersion "(.+)"' | Select-Object -First 1
+          if (-not $line) { throw 'No AppVersion in installer/openlp-plugins.iss' }
           $version = $line.Matches[0].Groups[1].Value
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
-            throw "Tag $env:GITHUB_REF_NAME does not match the plugin version $version (expected v$version)"
+            throw "Tag $env:GITHUB_REF_NAME does not match the installer version $version (expected v$version)"
           }
           "version=$version" >> $env:GITHUB_OUTPUT
 
@@ -57,13 +57,13 @@ jobs:
 
       - name: Build the installer
         run: |
-          & $env:ISCC installer/interactiveeditor.iss
+          & $env:ISCC installer/openlp-plugins.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
 
       - uses: actions/upload-artifact@v7
         with:
-          name: InteractiveEditor-Setup-${{ steps.version.outputs.version }}
-          path: dist/InteractiveEditor-Setup-${{ steps.version.outputs.version }}.exe
+          name: OpenLP-Plugins-Setup-${{ steps.version.outputs.version }}
+          path: dist/OpenLP-Plugins-Setup-${{ steps.version.outputs.version }}.exe
           if-no-files-found: error
 
       - name: Publish the release
@@ -71,12 +71,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          EXE: dist/InteractiveEditor-Setup-${{ steps.version.outputs.version }}.exe
+          EXE: dist/OpenLP-Plugins-Setup-${{ steps.version.outputs.version }}.exe
         run: |
           gh release view $env:TAG *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $env:TAG $env:EXE --clobber
           } else {
-            gh release create $env:TAG $env:EXE --title "Interactive Song Editor $env:TAG" --generate-notes --verify-tag
+            gh release create $env:TAG $env:EXE --title "OpenLP Plugins $env:TAG" --generate-notes --verify-tag
           }
           if ($LASTEXITCODE -ne 0) { throw "gh release failed ($LASTEXITCODE)" }

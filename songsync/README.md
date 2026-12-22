@@ -5,7 +5,6 @@
 | `songsync/` | The plugin. This folder is what gets copied into OpenLP.        |
 | `server/`   | A Docker server implementing the sync protocol, for local tests or the internet. |
 | `tests/`    | Tests, run against an OpenLP 3.1.x checkout.                   |
-| `installer/` | The Windows installer (Inno Setup) and its test.              |
 
 Keeps OpenLP song libraries on several computers in step through a SongSync server. Songs travel as
 OpenLyrics XML.
@@ -22,72 +21,20 @@ It installs next to an official OpenLP build: you copy a folder, nothing in Open
 
 ## Install
 
-### Windows installer
-
-1. Download `SongSync-Setup-<version>.exe` from the
-   [Releases](https://github.com/river-of-life-church/openlp-syncsongs/releases) page.
-2. Close OpenLP and run the installer. It needs no administrator rights and installs for the current Windows user.
-   Windows may show *Windows protected your PC*, because the installer is not code-signed: choose *More info* >
-   *Run anyway*.
-3. Carry on with step 3 below (activate the plugin and enter the settings). Updates are installed the same way.
-
-Before copying anything, the installer backs up the plugin's database (`<data folder>\songsync\`) and OpenLP's song
-library (`<data folder>\songs\songs.sqlite`) to `%APPDATA%\openlp\songsync-backups\<date-time>\`, and keeps the
-newest 5 backups. It finds a data folder moved in *Settings > Advanced* through OpenLP's settings. In portable mode
-it cannot, so on an update it asks for the folder; with `/DATADIR="<folder>"` it is given on the command line. To
-restore a backup, close OpenLP and copy its `songsync` and `songs` folders back over the ones in the data folder.
-
-Uninstalling (*Settings > Apps > Installed apps > SongSync for OpenLP*) removes the plugin folder only; the
-databases and the backups stay (see [Uninstall](#uninstall)).
-
-To build the installer yourself, install [Inno Setup 6](https://jrsoftware.org/isinfo.php)
-(`winget install JRSoftware.InnoSetup`) and run, from the repository root:
-
-```powershell
-ISCC installer\songsync.iss
-```
-
-This writes `dist\SongSync-Setup-<version>.exe`, with the version taken from `songsync\songsyncplugin.py`.
-`installer\installer-test.ps1` builds a test copy and checks installing, backing up, updating and uninstalling in
-a temporary folder, without touching OpenLP's real data or settings. The *Windows installer* GitHub Actions
-workflow runs that test and builds the installer for every change to the plugin or the installer. Pushing a tag
-`v<version>` that matches the plugin's `__version__` also publishes the installer as a GitHub Release.
-
-### By hand
-
-OpenLP looks for community plugins in `<OS data folder>/contrib/plugins/<name>/<name>plugin.py`:
-
-| OS      | Folder                                                    |
-|---------|-----------------------------------------------------------|
-| Windows | `%APPDATA%\openlp\data\contrib\plugins\`                  |
-| macOS   | `~/Library/Application Support/openlp/Data/contrib/plugins/` |
-| Linux   | `~/.local/share/openlp/contrib/plugins/`                  |
-
-> This is always the OS data folder. Moving the data location in *Settings > Advanced*, or running
-> OpenLP in portable mode, does **not** change where 3.1.x looks for plugins.
-
-1. Close OpenLP.
-2. Copy the `songsync` folder of this repository into the folder above (Windows, from the repository root):
-
-   ```powershell
-   New-Item -ItemType Directory -Force "$env:APPDATA\openlp\data\contrib\plugins"
-   Copy-Item -Recurse -Force songsync "$env:APPDATA\openlp\data\contrib\plugins\"
-   ```
-
-   You should end up with `...\contrib\plugins\songsync\songsyncplugin.py`.
-3. Start OpenLP, open *Settings > Manage Plugins*, select **SongSync** and set it to *Active*.
-4. In *Settings > Configure OpenLP > SongSync*, enter a name for this computer, the server URL and the API
+1. Install the plugin as described in [the main README](../README.md#install).
+2. Start OpenLP, open *Settings > Manage Plugins*, select **SongSync** and set it to *Active*.
+3. In *Settings > Configure OpenLP > SongSync*, enter a name for this computer, the server URL and the API
    token (see [Settings](#settings)). Wait for *Status* to show a green *Connected*.
-5. Run *Tools > Sync Songs*, or press the sync button in the Songs toolbar.
+4. Run *Tools > Sync Songs*, or press the sync button in the Songs toolbar.
 
 ## Update
 
-Run the newer [Windows installer](#windows-installer), or close OpenLP and copy the `songsync` folder again, over the old one (step 2 above). Settings, the song UUIDs and
+Run the newer Windows installer, or close OpenLP and copy the plugin's folder again, over the old one. Settings, the song UUIDs and
 the sync position are kept, so the next sync carries on where the last one stopped.
 
 ## Uninstall
 
-Close OpenLP and delete the `contrib\plugins\songsync` folder. Its settings (`songsync/*`) stay in
+Untick SongSync in the Windows installer, or close OpenLP and delete the `contrib\plugins\songsync` folder. Its settings (`songsync/*`) stay in
 OpenLP's configuration but are ignored. The plugin's own database (`<data folder>/songsync/`, which holds each
 song's UUID) stays too; delete that folder as well to remove everything, but only if this computer will not sync
 again: without it every song here gets a new UUID, and the next sync sends them all as new songs, duplicating
@@ -218,22 +165,13 @@ Every stored change gets a new, increasing revision number.
 
 ## Development
 
-OpenLP 3.1.x is not on PyPI, so the tests import OpenLP from a source checkout of the matching version.
-By default that is an `openlp` folder next to this repository; set `OPENLP_SRC` to use another one.
+Set up the environment and run the tests as described in [the main README](../README.md#development).
 
-```powershell
-git clone --branch 3.1.7 https://gitlab.com/openlp/openlp.git ..\openlp
-python -m venv .venv
-.venv\Scripts\pip install -r requirements-dev.txt
-$env:QT_QPA_PLATFORM='offscreen'; .venv\Scripts\python -m pytest
-.venv\Scripts\flake8 songsync tests server
-```
-
-To try the plugin in a running OpenLP, copy `songsync` into the plugins folder as in *Install* and restart OpenLP.
+To try the plugin in a running OpenLP, copy `songsync` into the plugins folder and restart OpenLP.
 OpenLP can also run from the checkout, with the same plugins folder:
 
 ```powershell
-cd ..\openlp; ..\openlp-songsync\.venv\Scripts\python run_openlp.py
+cd ..\.openlp; ..\.venv\Scripts\python run_openlp.py
 ```
 
 Only one OpenLP can run at a time, so close any installed copy first.

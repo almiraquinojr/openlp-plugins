@@ -21,7 +21,7 @@
 """
 Test fixtures for the interactive song editor plugin.
 
-The tests run against OpenLP's own code: the OpenLP 3.1.x checkout in ``.openlp``, or the one named by the
+The tests run against OpenLP's own code: the OpenLP 3.1.x checkout in ``.openlp`` at the root, or the one named by the
 ``OPENLP_SRC`` environment variable. The fixtures below are trimmed copies of the ones in OpenLP's
 ``tests/conftest.py``.
 """
@@ -32,7 +32,7 @@ from tempfile import mkstemp
 
 import pytest
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[2]
 openlp_src = Path(os.environ.get('OPENLP_SRC', REPO / '.openlp'))
 if not (openlp_src / 'openlp' / '__init__.py').is_file():
     raise pytest.UsageError(f'OpenLP source not found at {openlp_src}. See "Development" in README.md.')

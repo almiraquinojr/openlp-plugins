@@ -38,7 +38,8 @@ import time
 import traceback
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[1]
+PROJECT = Path(__file__).resolve().parents[1]
+REPO = PROJECT.parent
 TIME_LIMIT = 55
 SANDBOX = os.environ.get('SESSION_SANDBOX')
 SETTINGS = """[core]
@@ -62,7 +63,7 @@ def start():
         (sandbox / 'portable' / 'Data').mkdir(parents=True)
         (sandbox / 'portable' / 'Other').mkdir()
         (sandbox / 'portable' / 'Data' / 'OpenLP.ini').write_text(SETTINGS)
-        shutil.copytree(REPO / 'interactiveeditor',
+        shutil.copytree(PROJECT / 'interactiveeditor',
                         sandbox / 'home' / 'openlp' / 'data' / 'contrib' / 'plugins' / 'interactiveeditor',
                         ignore=shutil.ignore_patterns('__pycache__'))
         env = dict(os.environ, SESSION_SANDBOX=str(sandbox), APPDATA=str(sandbox / 'home'),

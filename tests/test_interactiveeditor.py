@@ -320,8 +320,8 @@ class TestInteractiveEditorWidget:
         editor.insert_section(VerseType.Chorus)
 
         # THEN: The line is intact and the chorus label follows it, with the cursor ready under the label
-        assert editor.text_edit.toPlainText() == '[Verse 1]\nAmazing grace\n\n[Chorus 1]\n\nHow sweet'
-        assert editor.text_edit.textCursor().block().text() == ''
+        assert editor.text_edit.toPlainText() == '[Verse 1]\nAmazing grace\n\n[Chorus 1]\nHow sweet'
+        assert editor.text_edit.textCursor().block().text() == 'How sweet'
         assert editor.text_edit.textCursor().block().previous().text() == '[Chorus 1]'
 
     def test_insert_section_on_label_goes_before_it(self, editor):
@@ -336,6 +336,31 @@ class TestInteractiveEditorWidget:
         # THEN: The chorus sits before Verse 2, and the cursor is on its empty first line
         assert editor.text_edit.toPlainText() == '[Verse 1]\nOne\n\n[Chorus 1]\n\n[Verse 2]\nTwo'
         assert editor.text_edit.textCursor().block().previous().text() == '[Chorus 1]'
+
+    @pytest.mark.parametrize('text, line, expected', [
+        ('[Verse 1]\nOne', 1, '[Verse 1]\nOne\n\n[Chorus 1]\n'),
+        ('[Verse 1]\nOne\n', 2, '[Verse 1]\nOne\n\n[Chorus 1]\n'),
+        ('[Verse 1]\nOne\n\n', 3, '[Verse 1]\nOne\n\n[Chorus 1]\n'),
+        ('[Verse 1]\nOne\n\nTwo', 2, '[Verse 1]\nOne\n\n[Chorus 1]\nTwo'),
+        ('[Verse 1]\nOne\n\n[Verse 2]\nTwo', 1, '[Verse 1]\nOne\n\n[Chorus 1]\n\n[Verse 2]\nTwo'),
+        ('[Verse 1]\nOne\n\n[Verse 2]\nTwo', 2, '[Verse 1]\nOne\n\n[Chorus 1]\n\n[Verse 2]\nTwo'),
+        ('[Verse 1]\nOne\n[Verse 2]\nTwo', 2, '[Verse 1]\nOne\n\n[Chorus 1]\n\n[Verse 2]\nTwo'),
+        ('\n\nOne', 0, '[Chorus 1]\nOne'),
+    ])
+    def test_insert_section_reuses_empty_lines(self, editor, text, line, expected):
+        """Test that a new label gets one empty line above it and none below, whatever empty lines were there"""
+        # GIVEN: Lyrics with the cursor on the given line
+        editor.text_edit.setPlainText(text)
+        self._place_cursor(editor, line)
+
+        # WHEN: A chorus is inserted
+        editor.insert_section(VerseType.Chorus)
+
+        # THEN: The empty lines are not added to, the cursor is under the label, and it is one step to undo
+        assert editor.text_edit.toPlainText() == expected
+        assert editor.text_edit.textCursor().block().previous().text() == '[Chorus 1]'
+        editor.text_edit.undo()
+        assert editor.text_edit.toPlainText() == text
 
     def test_insert_section_in_empty_song(self, editor):
         """Test that the first section label starts an empty song"""

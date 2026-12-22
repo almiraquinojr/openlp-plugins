@@ -1220,28 +1220,38 @@ class InteractiveEditorWidget(QtWidgets.QWidget):
     def insert_section(self, verse_type_index):
         """
         Insert the next numbered label of a section type, e.g. '[Chorus 2]', without breaking a line of lyrics: after
-        the line the cursor is on, or before it when the cursor is on another label.
+        the line the cursor is on, or before it when the cursor is on another label. The empty lines already there are
+        replaced, so there is always one empty line above the label and none between it and the lyrics after it.
 
         :param verse_type_index: The index of the section type in :class:`VerseType`
         """
         verse_tag = VerseType.tags[verse_type_index]
-        text = self.text_edit.toPlainText()
         visual_tag = to_visual_tag(verse_tag, str(self._next_section_number(verse_tag)))
         cursor = self.text_edit.textCursor()
         # Labels never take on the formatting of the lyrics around them
         plain = QtGui.QTextCharFormat()
-        if not text:
-            # Empty song: the label starts the document
-            cursor.insertText('{tag}\n'.format(tag=visual_tag), plain)
-        elif from_visual_tag(cursor.block().text()):
-            # On another label: put the new section before it, leaving the cursor on the new section's empty line
-            cursor.movePosition(QtGui.QTextCursor.MoveOperation.StartOfBlock)
-            cursor.insertText('{tag}\n\n'.format(tag=visual_tag), plain)
-            cursor.movePosition(QtGui.QTextCursor.MoveOperation.PreviousBlock)
+        # The nearest lines with text above and below the new label
+        block = cursor.block()
+        on_label = from_visual_tag(block.text())
+        above = block.previous() if on_label else block
+        below = block if on_label else block.next()
+        while above.isValid() and not above.text().strip():
+            above = above.previous()
+        while below.isValid() and not below.text().strip():
+            below = below.next()
+        # Replace everything between those lines
+        cursor.setPosition(above.position() + above.length() - 1 if above.isValid() else 0)
+        if below.isValid():
+            cursor.setPosition(below.position(), QtGui.QTextCursor.MoveMode.KeepAnchor)
         else:
-            # In the lyrics: start the new section after the current line, never in the middle of it
-            cursor.movePosition(QtGui.QTextCursor.MoveOperation.EndOfBlock)
-            cursor.insertText('\n\n{tag}\n'.format(tag=visual_tag), plain)
+            cursor.movePosition(QtGui.QTextCursor.MoveOperation.End, QtGui.QTextCursor.MoveMode.KeepAnchor)
+        # Before another label, the new section needs a line of its own to type on
+        before_label = below.isValid() and from_visual_tag(below.text())
+        cursor.insertText('{gap}{tag}\n{line}'.format(gap='\n\n' if above.isValid() else '', tag=visual_tag,
+                                                      line='\n' if before_label else ''), plain)
+        # Leave the cursor on the line under the new label
+        if before_label:
+            cursor.movePosition(QtGui.QTextCursor.MoveOperation.PreviousBlock)
         self.text_edit.setTextCursor(cursor)
         self.text_edit.setCurrentCharFormat(plain)
         self.text_edit.setFocus()

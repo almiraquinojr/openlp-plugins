@@ -44,14 +44,15 @@ format, so nothing needs converting.
 
 ## Use
 
-Edit a song and press the button above the lyrics to switch between the verse list and the interactive editor. The
-editor opens in the mode used last.
+Edit a song and use the *Verse list | Interactive* switch at the right of the tabs to change between OpenLP's verse list
+and the interactive editor. The song editor opens in the mode used last.
 
-- **Sections** start with a label such as `[Verse 1]` or `[Chorus 2]`. Add one from the toolbar or the right-click
-  menu, and click in the margin to change a section's type.
+- **Sections** start with a label such as `[Verse 1]` or `[Chorus 2]`. Add one from the tools above the lyrics or
+  the right-click menu, and click in the margin to change a section's type.
 - **Slides** are split at an empty line (Ctrl+Enter). An *optional split* (Ctrl+Shift+Enter) only splits when the text
   does not fit on one slide.
-- **Formatting tags** are shown as styling. Bold, italic and all other tags are on the toolbar.
+- **Formatting tags** are shown as styling. Bold, italic and all other tags are in the tools above
+  the lyrics.
 - **The strip under the preview** shows every slide; click one to go to it. Slides that are too long for the screen
   have a red border.
 - **From the Preview panel** (its edit button), the panel follows the edits as you type. Live never does, and *Cancel*

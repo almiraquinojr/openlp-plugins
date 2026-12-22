@@ -74,10 +74,10 @@ def test_toggle_round_trip_and_choice_is_saved(form, settings):
     verses = [('v1', 'Amazing {st}grace{/st}\n[--}{--]\nhow sweet'), ('c1', 'one\n[---]\ntwo')]
     _set_verses(form, verses)
     form.on_mode_toggle()
-    assert form.is_interactive and form.mode_toggle_action.isChecked()
+    assert form.is_interactive and form.interactive_mode_button.isChecked()
     assert settings.value('interactive_editor/interactive mode') is True
     form.on_mode_toggle()
-    assert not form.is_interactive and not form.mode_toggle_action.isChecked()
+    assert not form.is_interactive and form.classic_mode_button.isChecked()
     assert settings.value('interactive_editor/interactive mode') is False
     assert _verses(form) == verses
 
@@ -89,28 +89,61 @@ def test_verses_the_editor_would_change_stay_in_classic_mode(form):
     with patch(ERROR_BOX) as mocked_error:
         form.on_mode_toggle()
     mocked_error.assert_called_once()
-    assert not form.is_interactive and not form.mode_toggle_action.isChecked()
+    assert not form.is_interactive and form.classic_mode_button.isChecked()
     assert _verses(form) == verses
 
 
-def test_toolbar_tools_follow_mode(form):
-    """The editing tools are only shown in interactive mode"""
-    names = ('insertSection', 'splitSlide', 'optionalSplit', 'bold', 'italic', 'formattingTags')
-    tools = [form.lyrics_toolbar.actions[name] for name in names]
-    assert [tool.isVisible() for tool in tools] == [False] * 6
+def test_tools_are_on_the_interactive_lyrics_box(form):
+    """The editing tools belong to the interactive editor, so they only show in interactive mode"""
+    form.show()
+    assert not form.lyrics_toolbar.isVisible()
     form.on_mode_toggle()
-    assert [tool.isVisible() for tool in tools] == [True] * 6
-    assert form.mode_toggle_action.isVisible()
+    QtWidgets.QApplication.processEvents()
+    toolbar, text_edit = form.lyrics_toolbar, form.interactive_editor.text_edit
+    assert toolbar.isVisible() and toolbar.parent() is text_edit.parent()
+    assert toolbar.geometry().bottom() < text_edit.geometry().top()
+
+
+def test_mode_switch_buttons(form):
+    """Clicking a mode goes to it, and clicking the mode in use changes nothing"""
+    form.show()
+    form.interactive_mode_button.click()
+    assert form.is_interactive and form.interactive_mode_button.isChecked()
+    form.interactive_mode_button.click()
+    assert form.is_interactive and form.interactive_mode_button.isChecked()
+    form.classic_mode_button.click()
+    assert not form.is_interactive and form.classic_mode_button.isChecked()
+    form.classic_mode_button.click()
+    assert not form.is_interactive and form.classic_mode_button.isChecked()
+
+
+def test_refused_switch_click_shows_the_mode_in_use(form):
+    """When the lyrics cannot be shown in the interactive editor, the switch goes back to the verse list"""
+    _set_verses(form, [('v1a', 'One')])
+    with patch(ERROR_BOX):
+        form.interactive_mode_button.click()
+    assert not form.is_interactive
+    assert form.classic_mode_button.isChecked() and not form.interactive_mode_button.isChecked()
+
+
+def test_mode_switch_is_only_shown_with_the_lyrics(form):
+    """The switch is in the tab bar, but only changes the Title & Lyrics tab"""
+    form.show()
+    assert form.mode_switch.isVisible()
+    form.song_tab_widget.setCurrentWidget(form.authors_tab)
+    assert not form.mode_switch.isVisible()
+    form.song_tab_widget.setCurrentWidget(form.lyrics_tab)
+    assert form.mode_switch.isVisible()
 
 
 @pytest.mark.parametrize('active', [True, False])
-def test_toolbar_follows_plugin_status(form, settings, active):
+def test_mode_switch_follows_plugin_status(form, settings, active):
     """With the plugin inactive the form is OpenLP's own, even if interactive mode was used last"""
     settings.setValue('interactive_editor/interactive mode', True)
     Registry().get('interactive_editor_plugin').is_active.return_value = active
     form.show()
     QtWidgets.QApplication.processEvents()
-    assert form.lyrics_toolbar.isVisible() is active
+    assert form.mode_switch.isVisible() is active
     assert form.is_interactive is active
 
 
@@ -141,7 +174,7 @@ def test_lyrics_without_a_label_are_not_lost(form):
         form.on_mode_toggle()
     assert mocked_error.call_count == 3
     mocked_save.assert_not_called()
-    assert form.is_interactive and form.mode_toggle_action.isChecked()
+    assert form.is_interactive and form.interactive_mode_button.isChecked()
 
 
 def test_verse_order_hint_and_warnings(form):

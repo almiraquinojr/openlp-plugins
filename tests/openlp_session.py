@@ -160,10 +160,10 @@ def run():
     check(len(original_slides) == 3, 'the song is in Preview')
 
     def edit_and_cancel():
-        check(form.lyrics_toolbar.isVisible() and not form.is_interactive, 'opens in classic mode with the toolbar')
+        check(form.mode_switch.isVisible() and not form.is_interactive, 'opens in classic mode with the mode switch')
         form.grab().save(SANDBOX + '/classic.png')
-        form.on_mode_toggle()
-        check(form.is_interactive, 'interactive mode is on')
+        form.interactive_mode_button.click()
+        check(form.is_interactive and form.lyrics_toolbar.isVisible(), 'interactive mode is on, with its tools')
         check(until(lambda: editor._is_preview_ready), 'the slide preview is ready')
         pump(1)
         edit_line('UNSAVED line')
@@ -212,7 +212,7 @@ def run():
 
     def inactive():
         pump(.4)
-        check(not form.is_interactive and not form.lyrics_toolbar.isVisible(),
+        check(not form.is_interactive and not form.mode_switch.isVisible(),
               "with the plugin inactive the form is OpenLP's own")
         form.reject()
     edit_from_preview(inactive)

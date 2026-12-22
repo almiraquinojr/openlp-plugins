@@ -58,7 +58,7 @@ SetupLogging=yes
 VersionInfoVersion={#AppVersion}
 
 [Messages]
-FinishedLabel=The Interactive Song Editor has been installed.%n%nStart OpenLP, edit a song, and press the button above the lyrics to switch to interactive editing.
+FinishedLabel=The Interactive Song Editor has been installed.%n%nStart OpenLP, edit a song, and choose Interactive at the right of the tabs.
 
 [InstallDelete]
 ; The code is replaced as a whole, so files dropped by a newer version do not linger. The uninstaller

@@ -698,15 +698,19 @@ class InteractiveEditorWidget(QtWidgets.QWidget):
         """
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        # The editing tools (insert section, split slide, formatting) live on the song form's lyrics toolbar
         # Splitter
         self.splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal, self)
-        # Left: text editor
+        # Left: text editor, under the song form's editing tools (see set_toolbar)
+        self.lyrics_container = QtWidgets.QWidget(self)
+        self.lyrics_layout = QtWidgets.QVBoxLayout(self.lyrics_container)
+        self.lyrics_layout.setContentsMargins(0, 0, 0, 0)
+        self.lyrics_layout.setSpacing(0)
         self.text_edit = LyricsTextEdit(self, self, formatting_tags_allowed=True)
         self.text_edit.setObjectName('interactive_text_edit')
         # Replace the default highlighter with our verse tag highlighter
         self._setup_highlighter()
-        self.splitter.addWidget(self.text_edit)
+        self.lyrics_layout.addWidget(self.text_edit)
+        self.splitter.addWidget(self.lyrics_container)
         # Right: preview panel
         self.preview_container = QtWidgets.QWidget(self)
         self.preview_layout = QtWidgets.QVBoxLayout(self.preview_container)
@@ -751,6 +755,12 @@ class InteractiveEditorWidget(QtWidgets.QWidget):
         self.optional_split_shortcut = QtWidgets.QShortcut(QtGui.QKeySequence('Ctrl+Shift+Return'), self.text_edit)
         self.optional_split_shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetShortcut)
         self.optional_split_shortcut.activated.connect(self.insert_optional_split)
+
+    def set_toolbar(self, toolbar):
+        """
+        Put the editing tools on top of the text box.
+        """
+        self.lyrics_layout.insertWidget(0, toolbar)
 
     def create_section_menu(self, parent):
         """

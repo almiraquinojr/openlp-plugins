@@ -115,11 +115,16 @@ add_data() {
 }
 backup_count() { find "$backups" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' '; }
 last_backup() { find "$backups" -mindepth 1 -maxdepth 1 -type d | sort | tail -n 1; }
+# macOS caches settings, also those of a removed file
+clear_settings() {
+    if [ "$os" = macos ]; then defaults delete "$settings" >/dev/null 2>&1 || true; fi
+    rm -f "$settings"
+}
 # save_data_path JSON: as OpenLP does
 save_data_path() {
-    rm -f "$settings"
+    clear_settings
     if [ "$os" = macos ]; then
-        defaults write "$settings" 'advanced.data path' "$1"
+        defaults write "$settings" 'advanced.data path' -string "$1"
     else
         printf '[advanced]\nx=1\ndata%%20path="%s"\n\n[core]\ndata%%20path=/wrong\n' \
             "$(printf '%s' "$1" | sed 's/[\\"]/\\&/g')" >"$settings"
@@ -173,7 +178,8 @@ save_data_path '{"unknown": 1}'
 run --unattended
 check 'settings it cannot read are refused' same "$code" 1
 if "$python" -c 'import PyQt5.QtCore' 2>/dev/null; then
-    rm -f "$settings"
+    usual_settings=$settings
+    settings=$sandbox/settings/Qt.plist
     "$python" - "$settings" "$moved_json" "$os" <<'PYTHON'
 import sys
 from PyQt5.QtCore import QSettings
@@ -183,6 +189,7 @@ settings.setValue('advanced/data path', value)
 settings.setValue('core/x', 1)
 PYTHON
     check 'it is read from settings written by Qt' same "$(data_folder_shown)" "$moved"
+    settings=$usual_settings
     # As OpenLP's core/app.py does. Only asks for the name: on macOS, the settings are the real ones.
     qt_settings=$("$python" -c '
 from PyQt5.QtCore import QCoreApplication, QSettings
@@ -199,7 +206,7 @@ elif [ "${REQUIRE_QT:-}" = 1 ]; then
 else
     echo '  skip  settings written by Qt: no PyQt5'
 fi
-rm -f "$settings"
+clear_settings
 
 echo 'OpenLP is running'
 mkdir -p "$sandbox/bin-openlp"

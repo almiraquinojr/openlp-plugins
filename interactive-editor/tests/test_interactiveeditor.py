@@ -801,6 +801,40 @@ class TestInteractiveEditorWidget:
         slides = mock_display.load_verses.call_args.args[0]
         assert slides[0]['text'] == 'Line one<br>Line two<br>Line three'
 
+    def test_new_song_shows_a_blank_slide(self, editor):
+        """Test that a new song opens on a blank slide, not on the slides of the song edited before it"""
+        # GIVEN: An editor that was used for another song, and closed
+        editor.text_edit.setPlainText('[Verse 1]\nOld song')
+        editor.refresh_slides()
+        editor.cleanup()
+
+        # WHEN: A new song is opened and the preview is ready before the slides are paged
+        editor.set_verses(QtWidgets.QTableWidget(0, 1))
+        mock_display = editor._preview_display = MagicMock()
+        editor._current_theme_data = _theme()
+        editor._show_first_preview()
+
+        # THEN: The preview has the theme and one blank slide, and the slide list is empty
+        blank = [{'verse': '', 'text': '', 'footer': ''}]
+        mock_display.set_theme.assert_called_once_with(editor._current_theme_data, is_sync=False)
+        assert mock_display.load_verses.call_args.args[0] == blank
+        assert editor.slide_list.list.count() == 0
+
+    def test_deleting_all_lyrics_blanks_the_preview(self, editor):
+        """Test that the last slide does not stay in the preview once its lyrics are deleted"""
+        # GIVEN: A preview showing a slide
+        mock_display = editor._preview_display = MagicMock()
+        editor._is_preview_ready = True
+        editor.text_edit.setPlainText('[Verse 1]\nOne')
+        editor.refresh_slides()
+
+        # WHEN: All the lyrics are deleted
+        editor.text_edit.setPlainText('')
+        editor.refresh_slides()
+
+        # THEN: One blank slide replaces it
+        assert mock_display.load_verses.call_args.args[0] == [{'verse': '', 'text': '', 'footer': ''}]
+
     @staticmethod
     def _fake_renderer(registry):
         """A Renderer that pages at optional splits only when a part contains 'long', and splits other parts with

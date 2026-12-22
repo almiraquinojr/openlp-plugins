@@ -1062,12 +1062,22 @@ class InteractiveEditorWidget(QtWidgets.QWidget):
             verse_text = re.sub(r'\n\s*\n\s*\n+', '\n\n', verse_text)
 
             text_parts.append('{tag}\n{text}'.format(tag=visual_tag, text=verse_text))
+        # The form is reused, so forget the last song's slides: the preview may be ready before these are paged
+        self._slides = []
+        self.slide_list.set_slides([], self._current_theme_data, self.screen_height)
         # Formatting tags are shown as styling (bold, red, ...), not as tag text
         self.text_edit.setPlainText('')
         insert_tagged_text(QtGui.QTextCursor(self.text_edit.document()), '\n\n'.join(text_parts))
         # Start at the top of the song, on its first slide
         self.text_edit.moveCursor(QtGui.QTextCursor.MoveOperation.Start)
         self.text_edit.setCurrentCharFormat(QtGui.QTextCharFormat())
+
+    def start_first_verse(self):
+        """
+        Start a song without lyrics with the label of its first verse, and the cursor on an empty line below it.
+        """
+        self.text_edit.setPlainText(to_visual_tag(VerseType.tags[VerseType.Verse], '1') + '\n')
+        self.text_edit.moveCursor(QtGui.QTextCursor.MoveOperation.End)
 
     def get_verses(self):
         """
@@ -1203,15 +1213,15 @@ class InteractiveEditorWidget(QtWidgets.QWidget):
 
     def _load_preview_slides(self):
         """
-        Load all slides into the preview display.
+        Load all slides into the preview display, or one blank slide with the theme when there are no lyrics.
         """
-        if not self._preview_display or not self._is_preview_ready or not self._slides:
+        if not self._preview_display or not self._is_preview_ready:
             return
         # The display renders HTML, so convert formatting tags and line breaks the way the Renderer does for live
         # slides; a bare '\n' would otherwise collapse into a space
         self._preview_display.load_verses(
             [{'verse': slide.verse_def, 'text': render_tags(slide.text).replace('\n', '<br>'), 'footer': ''}
-             for slide in self._slides], is_sync=False)
+             for slide in self._slides] or [{'verse': '', 'text': '', 'footer': ''}], is_sync=False)
 
     def current_slide_index(self):
         """

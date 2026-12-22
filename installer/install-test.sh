@@ -147,7 +147,7 @@ check 'the databases are backed up, and nothing else' same \
 check 'the backup is right' same "$(cat "$(last_backup)/songs/songs.sqlite")" 'songs v1'
 
 echo 'Mistakes change nothing'
-for arguments in '--plugins songsync,nonsense' '--plugins' '--nonsense' ''; do
+for arguments in '--plugins songsync,nonsense' '--plugins' '--nonsense' '--no-dialogs'; do
     # shellcheck disable=SC2086
     run $arguments
     check "'$arguments' is refused" same "$code" 1
@@ -324,13 +324,13 @@ add_leftovers songsync
 mkdir -p "$contrib/plugins/someone-elses"
 echo '# not ours' >"$contrib/plugins/someone-elses/plugin.py"
 before=$(backup_count)
-run --uninstall
+run --uninstall --unattended
 check 'it succeeds' same "$code" 0
 check "only another plugin's files are left" same "$(cd "$contrib" && find . -type f)" ./plugins/someone-elses/plugin.py
 check 'our folders are gone' same "$(ls -A "$contrib/plugins")" someone-elses
 check 'the databases are kept' same "$(cat "$data/songsync/songsync.sqlite" "$data/songs/songs.sqlite")" 'songsync v1songs v1'
 check 'the backups are kept' same "$(backup_count)" "$before"
-run --uninstall
+run --uninstall --unattended
 check 'uninstalling again is harmless' same "$code" 0
 
 finished=1

@@ -22,7 +22,9 @@ It installs next to an official OpenLP build: you copy a folder, nothing in Open
 
 ## Install
 
-**Windows installer:** close OpenLP and run `InteractiveEditor-Setup-<version>.exe`. It needs no administrator rights.
+**Windows installer:** download `InteractiveEditor-Setup-<version>.exe` from the
+[Releases](https://github.com/river-of-life-church/openlp-interactive-editor/releases) page, close OpenLP and run it. It
+needs no administrator rights.
 Windows may show *Windows protected your PC*, because the installer is not code-signed: choose *More info* >
 *Run anyway*. To build it, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run
 `ISCC installer\interactiveeditor.iss`, which writes it to `dist\`.
@@ -84,3 +86,14 @@ $env:QT_QPA_PLATFORM='offscreen'; .venv\Scripts\python -m pytest; $env:QT_QPA_PL
 `python tests\openlp_session.py` starts a real OpenLP from that checkout with the plugin installed, in a temporary
 folder with its own settings, and edits a song from start to finish. Close OpenLP first; it takes about half a minute.
 `pwsh installer\installer-test.ps1` checks the installer in a temporary folder.
+
+### Releasing
+
+GitHub builds and tests the installer when the plugin or the installer changes on `main` or in a pull request
+(`.github/workflows/installer.yml`). To publish a release with the installer attached, set `__version__` in
+`interactiveeditor/interactiveeditorplugin.py`, commit and push it, then push a tag with the same version:
+
+```powershell
+git tag v0.2.1
+git push origin v0.2.1
+```

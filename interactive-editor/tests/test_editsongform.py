@@ -178,6 +178,39 @@ def test_validating_uses_the_interactive_lyrics(form):
     assert _verses(form) == [('v1', 'One\n[--}{--]\nTwo')]
 
 
+def test_new_song_starts_with_a_verse(form):
+    """A new song has the first verse's label, so what is typed is on a slide right away"""
+    form.on_mode_toggle()
+    text_edit = form.interactive_editor.text_edit
+    assert text_edit.toPlainText() == '[Verse 1]\n'
+    assert text_edit.textCursor().blockNumber() == 1
+    assert form.focusWidget() is text_edit
+    assert form.verse_order_edit.placeholderText() == 'V1'
+    text_edit.textCursor().insertText('First line')
+    form.interactive_editor.refresh_slides()
+    assert [(slide.verse_def, slide.text) for slide in form.interactive_editor._slides] == [('v1', 'First line')]
+
+
+def test_song_with_lyrics_gets_no_extra_verse(form):
+    """Only a song without lyrics is started with a verse"""
+    _set_verses(form, [('c1', 'Chorus')])
+    form.title_edit.setFocus()
+    form.on_mode_toggle()
+    assert form.interactive_editor.get_verses() == [('c1', 'Chorus')]
+    assert form.focusWidget() is form.title_edit
+
+
+def test_untouched_new_song_has_no_verses(form):
+    """The label a new song starts with is not saved as an empty verse, nor left in the verse list"""
+    form.on_mode_toggle()
+    form.title_edit.setText('Title')
+    with patch('openlp.plugins.songs.forms.editsongform.critical_error_message_box') as mocked_error:
+        assert form._validate_song() is False
+    assert 'at least one verse' in mocked_error.call_args.kwargs['message']
+    form.on_mode_toggle()
+    assert not form.is_interactive and _verses(form) == []
+
+
 def test_save_and_preview_uses_the_interactive_lyrics(form):
     """Save & Preview saves what is in the editor, not the lyrics from before the edit"""
     _set_verses(form, [('v1', 'Old')])

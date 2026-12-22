@@ -304,11 +304,16 @@ class InteractiveEditSongForm(EditSongForm):
         if _content(self.interactive_editor.get_verses()) != _content(verses):
             log.warning('Song not shown in the interactive editor: its verses would change')
             return False
+        if not verses:
+            self.interactive_editor.start_first_verse()
         self.interactive_editor.set_theme(self.theme_combo_box.currentText())
         self.lyrics_mode_stack.setCurrentIndex(INTERACTIVE)
         self._update_mode_switch()
         self._enter_interactive_size()
         self.interactive_editor.setup_preview()
+        if not verses:
+            # Ready to type the first verse. (Only now, as a widget that is not shown yet cannot take the focus)
+            self.interactive_editor.text_edit.setFocus()
         return True
 
     def _leave_interactive_mode(self):
@@ -385,9 +390,12 @@ class InteractiveEditSongForm(EditSongForm):
 
     def _sync_interactive_to_classic(self):
         """
-        Write the interactive lyrics to the verse list, which OpenLP validates and saves.
+        Write the interactive lyrics to the verse list, which OpenLP validates and saves. Labels alone, such as the one
+        a new song starts with, are no lyrics: OpenLP then asks for at least one verse.
         """
         verses = self.interactive_editor.get_verses()
+        if not any(verse_text for _verse_def, verse_text in verses):
+            verses = []
         self.verse_list_widget.clear()
         self.verse_list_widget.setRowCount(0)
         for row, (verse_def, verse_text) in enumerate(verses):

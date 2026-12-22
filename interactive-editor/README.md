@@ -30,7 +30,8 @@ format, so nothing needs converting.
 ## Use
 
 Edit a song and use the *Verse list | Interactive* switch at the right of the tabs to change between OpenLP's verse list
-and the interactive editor. The song editor opens in the mode used last.
+and the interactive editor. The song editor opens in the mode used last. A new song starts with a `[Verse 1]` label and
+the cursor below it.
 
 - **Sections** start with a label such as `[Verse 1]` or `[Chorus 2]`. Add one from the tools above the lyrics or
   the right-click menu, and click in the margin to change a section's type.

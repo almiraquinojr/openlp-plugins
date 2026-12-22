@@ -78,7 +78,7 @@ OpenLP looks for community plugins in `<OS data folder>/contrib/plugins/<name>/<
 3. Start OpenLP, open *Settings > Manage Plugins*, select **SongSync** and set it to *Active*.
 4. In *Settings > Configure OpenLP > SongSync*, enter a name for this computer, the server URL and the API
    token (see [Settings](#settings)). Wait for *Status* to show a green *Connected*.
-5. Run *Tools > Sync Songs*.
+5. Run *Tools > Sync Songs*, or press the sync button in the Songs toolbar.
 
 ## Update
 
@@ -119,7 +119,7 @@ out (after 5 seconds). Hover over the status to see the error.
 
 ## How syncing works
 
-*Tools > Sync Songs* does a two-way sync:
+*Tools > Sync Songs*, or the sync button in the Songs toolbar, does a two-way sync:
 
 1. **Pull.** Fetch every song the server changed since this install's last sync. New songs are imported;
    songs already here are updated in place.

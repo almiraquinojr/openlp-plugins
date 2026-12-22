@@ -40,6 +40,7 @@ from openlp.core.db.manager import DBManager
 from openlp.core.lib.plugin import Plugin, PluginStatus, StringContent
 from openlp.core.lib.ui import create_action, critical_error_message_box
 from openlp.core.ui.icons import UiIcons
+from openlp.core.ui.style import is_ui_theme_dark
 
 from .lib.db import SongLink, init_schema
 from .lib.conflictdialog import ConflictDialog
@@ -157,9 +158,10 @@ class SongSyncPlugin(Plugin):
         self.close_watcher = None
         self.weight = -3
         # Not the music note: that is the Songs plugin's, and the two sit together in Settings and Manage Plugins.
-        # UiIcons() first, as it sets qtawesome's default colour from OpenLP's light or dark palette.
+        # UiIcons() first, as it sets qtawesome's default colour from the palette. White in a dark theme, as UiIcons
+        # does for OpenLP's own icons, which this one sits among in the Songs toolbar.
         UiIcons()
-        self.icon_path = qta.icon('mdi.sync')
+        self.icon_path = qta.icon('mdi.sync', **({'color': 'white'} if is_ui_theme_dark() else {}))
         self.icon = self.icon_path
         # The State name must match the Registry key, which RegistryBase derives from the class name
         # (SongSyncPlugin -> 'song_sync_plugin').
@@ -174,23 +176,37 @@ class SongSyncPlugin(Plugin):
 
     def add_tools_menu_item(self, tools_menu):
         """
-        Add "Sync Songs" to the Tools menu.
+        Add "Sync Songs" to the Tools menu and the Songs toolbar, and "Restore Deleted Songs" to the Tools menu.
 
         :param tools_menu: The Tools menu.
         """
         self.tools_menu = tools_menu
         self.sync_songs_action = create_action(
             tools_menu, 'songSyncAction',
-            text=translate('SongSyncPlugin', '&Sync Songs'),
+            text=translate('SongSyncPlugin', '&Sync Songs'), icon=self.icon,
             statustip=translate('SongSyncPlugin', 'Send the song library to the SongSync server.'),
             visible=False, triggers=self.on_sync_songs)
         self.tools_menu.addAction(self.sync_songs_action)
+        self.add_songs_toolbar_button()
         self.restore_songs_action = create_action(
             tools_menu, 'songSyncRestoreAction',
             text=translate('SongSyncPlugin', '&Restore Deleted Songs...'),
             statustip=translate('SongSyncPlugin', 'Bring back songs deleted on any computer.'),
             visible=False, triggers=self.on_restore_songs)
         self.tools_menu.addAction(self.restore_songs_action)
+
+    def add_songs_toolbar_button(self):
+        """
+        Show the "Sync Songs" action in the Songs toolbar too, after Song Maintenance. OpenLP creates every plugin's
+        media item before it calls the Tools menu hooks, so the toolbar exists by now unless Songs is disabled.
+        """
+        songs_media_item = Registry().get('songs')
+        if songs_media_item is not None:
+            toolbar = songs_media_item.toolbar
+            # Qt only inserts before an action. OpenLPToolbar replaces QWidget.actions() with a dict.
+            actions = QtWidgets.QWidget.actions(toolbar)
+            following = actions[actions.index(songs_media_item.maintenance_action) + 1:]
+            toolbar.insertAction(following[0] if following else None, self.sync_songs_action)
 
     def initialise(self):
         super(SongSyncPlugin, self).initialise()
@@ -389,7 +405,7 @@ class SongSyncPlugin(Plugin):
 
     def on_sync_songs(self):
         """
-        Run a sync from the Tools menu, show the log, and let the user resolve any conflicts.
+        Run a sync from the Tools menu or the Songs toolbar, show the log, and let the user resolve any conflicts.
         """
         try:
             report = self.sync_songs()

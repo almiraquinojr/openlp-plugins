@@ -29,6 +29,7 @@ import pytest
 from PyQt5 import QtWidgets
 
 from openlp.core.common.registry import Registry
+from openlp.core.widgets.toolbar import OpenLPToolbar
 
 from songsync.lib.conflictdialog import ConflictDialog, render_rows
 from songsync.lib.reportdialog import SyncReportDialog, format_time
@@ -314,6 +315,67 @@ def test_sync_songs_menu_reports_errors(MockedDBManager, settings, state):
 
     assert mocked_box.call_args.args[1] == 'offline'
     MockedReport.assert_not_called()
+
+
+# The Songs toolbar button
+
+def make_songs_media_item():
+    """A stand-in for the Songs media item: its toolbar with the Song Maintenance and Preview buttons."""
+    parent = QtWidgets.QWidget()
+    toolbar = OpenLPToolbar(parent)
+    # parent is kept, as Qt deletes the toolbar with it
+    return MagicMock(parent=parent, toolbar=toolbar,
+                     maintenance_action=toolbar.add_toolbar_action('maintenance_action'),
+                     preview_action=toolbar.add_toolbar_action('songsPreviewAction'))
+
+
+@patch('songsync.songsyncplugin.DBManager')
+def test_songs_toolbar_button(MockedDBManager, settings, state):
+    """The button sits right after Song Maintenance, runs a sync, and shows only while the plugin is active"""
+    from songsync.songsyncplugin import SongSyncPlugin
+    Registry().register('main_window', QtWidgets.QMainWindow())
+    media_item = make_songs_media_item()
+    Registry().register('songs', media_item)
+    menu = QtWidgets.QMenu()
+    with patch.object(SongSyncPlugin, 'on_sync_songs') as on_sync:
+        plugin = SongSyncPlugin()
+        plugin.add_tools_menu_item(menu)
+        button = media_item.toolbar.widgetForAction(plugin.sync_songs_action)
+
+        # OpenLPToolbar replaces QWidget.actions() with a dict
+        assert QtWidgets.QWidget.actions(media_item.toolbar) == [
+            media_item.maintenance_action, plugin.sync_songs_action, media_item.preview_action]
+        assert not button.icon().isNull()
+        assert not plugin.sync_songs_action.isVisible()
+        plugin.initialise()
+        assert plugin.sync_songs_action.isVisible()
+        button.click()
+        on_sync.assert_called_once()
+        plugin.finalise()
+        assert not plugin.sync_songs_action.isVisible()
+
+
+@pytest.mark.parametrize('dark, options', [(True, {'color': 'white'}), (False, {})])
+@patch('songsync.songsyncplugin.DBManager')
+def test_icon_matches_theme(MockedDBManager, settings, state, dark, options):
+    """In a dark theme the icon is white, like OpenLP's own; otherwise it has the default colour"""
+    from songsync.songsyncplugin import SongSyncPlugin
+    with patch('songsync.songsyncplugin.is_ui_theme_dark', return_value=dark), \
+            patch('songsync.songsyncplugin.qta.icon') as mocked_icon:
+        SongSyncPlugin()
+
+    mocked_icon.assert_called_once_with('mdi.sync', **options)
+
+
+@patch('songsync.songsyncplugin.DBManager')
+def test_no_songs_toolbar(MockedDBManager, settings, state):
+    """With the Songs plugin disabled there is no toolbar, and the Tools menu still gets its items"""
+    from songsync.songsyncplugin import SongSyncPlugin
+    menu = QtWidgets.QMenu()
+    plugin = SongSyncPlugin()
+    plugin.add_tools_menu_item(menu)
+
+    assert menu.actions() == [plugin.sync_songs_action, plugin.restore_songs_action]
 
 
 # Checks when OpenLP starts and closes

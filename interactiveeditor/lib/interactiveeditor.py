@@ -701,12 +701,16 @@ class InteractiveEditorWidget(QtWidgets.QWidget):
         # Splitter
         self.splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal, self)
         # Left: text editor, under the song form's editing tools (see set_toolbar)
-        self.lyrics_container = QtWidgets.QWidget(self)
+        # Both are in one frame, like the preview's, so that the two panels line up
+        self.lyrics_container = QtWidgets.QFrame(self)
+        self.lyrics_container.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
+        self.lyrics_container.setFrameShadow(QtWidgets.QFrame.Shadow.Sunken)
         self.lyrics_layout = QtWidgets.QVBoxLayout(self.lyrics_container)
         self.lyrics_layout.setContentsMargins(0, 0, 0, 0)
         self.lyrics_layout.setSpacing(0)
         self.text_edit = LyricsTextEdit(self, self, formatting_tags_allowed=True)
         self.text_edit.setObjectName('interactive_text_edit')
+        self.text_edit.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         # Replace the default highlighter with our verse tag highlighter
         self._setup_highlighter()
         self.lyrics_layout.addWidget(self.text_edit)

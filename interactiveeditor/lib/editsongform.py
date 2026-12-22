@@ -45,10 +45,23 @@ log = logging.getLogger(__name__)
 INTERACTIVE_EDITOR_WIDTH = 1100
 INTERACTIVE_EDITOR_HEIGHT = 760
 CLASSIC, INTERACTIVE = 0, 1
-MODE_SWITCH_STYLE = 'QToolButton { border: 1px solid palette(mid); padding: 2px 10px; }' \
-    'QToolButton:hover { border-color: palette(highlight); }' \
-    'QToolButton:checked { background-color: palette(highlight); color: palette(highlighted-text); }'
+# The space left above and below the mode switch in the tab bar, together
+MODE_SWITCH_MARGIN = 4
+MODE_SWITCH_STYLE = 'QToolButton {{ border: 1px solid {border}; padding: 0 10px; }}' \
+    'QToolButton:hover {{ background-color: {hover}; }}' \
+    'QToolButton:checked {{ background-color: palette(highlight); color: palette(highlighted-text); }}'
 SPLITS = re.compile(r'\[--}{--\]|\[---\]')
+
+
+def _blend(palette, amount):
+    """
+    The window colour moved towards the text colour, which shows on both light and dark palettes.
+
+    :param float amount: 0 for the window colour, 1 for the text colour
+    """
+    window, text = palette.color(palette.Window), palette.color(palette.WindowText)
+    return '#' + ''.join('{:02x}'.format(round(w + (t - w) * amount))
+                         for w, t in zip(window.getRgb()[:3], text.getRgb()[:3]))
 
 
 def _content(verses):
@@ -122,9 +135,11 @@ class InteractiveEditSongForm(EditSongForm):
         """
         self.mode_switch = QtWidgets.QWidget(self.song_tab_widget)
         self.mode_switch.setObjectName('lyrics_mode_switch')
-        self.mode_switch.setStyleSheet(MODE_SWITCH_STYLE)
+        palette = self.palette()
+        self.mode_switch.setStyleSheet(MODE_SWITCH_STYLE.format(border=_blend(palette, .35),
+                                                                hover=_blend(palette, .12)))
         layout = QtWidgets.QHBoxLayout(self.mode_switch)
-        layout.setContentsMargins(0, 0, 0, 2)
+        layout.setContentsMargins(0, 0, 0, MODE_SWITCH_MARGIN // 2)
         layout.setSpacing(0)
         self.mode_button_group = QtWidgets.QButtonGroup(self.mode_switch)
         self.classic_mode_button = self._add_mode_button(
@@ -157,6 +172,10 @@ class InteractiveEditSongForm(EditSongForm):
         Show the mode in use on the switch, and the switch only where it does something: with the lyrics.
         """
         self.mode_button_group.button(self.lyrics_mode_stack.currentIndex()).setChecked(True)
+        # The tab bar cuts off anything higher than itself, and its height depends on the style and font in use
+        height = self.song_tab_widget.tabBar().sizeHint().height() - MODE_SWITCH_MARGIN
+        for button in self.mode_button_group.buttons():
+            button.setFixedHeight(height)
         self.mode_switch.setVisible(self.is_plugin_active() and
                                     self.song_tab_widget.currentWidget() is self.lyrics_tab)
 

@@ -104,6 +104,27 @@ def test_tools_are_on_the_interactive_lyrics_box(form):
     assert toolbar.geometry().bottom() < text_edit.geometry().top()
 
 
+def test_lyrics_and_preview_panels_line_up(form):
+    """The frame around the tools and the lyrics starts level with the preview's frame"""
+    form.show()
+    form.on_mode_toggle()
+    QtWidgets.QApplication.processEvents()
+    editor = form.interactive_editor
+    tops = [frame.mapTo(form, frame.rect().topLeft()).y() for frame in (editor.lyrics_container, editor.preview_frame)]
+    assert tops[0] == tops[1]
+    assert editor.lyrics_container.frameShape() == editor.preview_frame.frameShape()
+
+
+def test_mode_switch_fits_in_the_tab_bar(form):
+    """No edge of the switch's buttons is cut off"""
+    form.show()
+    QtWidgets.QApplication.processEvents()
+    for button in (form.classic_mode_button, form.interactive_mode_button):
+        assert button.height() >= button.fontMetrics().height()
+        assert button.visibleRegion().boundingRect() == button.rect()
+        assert form.mode_switch.rect().contains(button.geometry())
+
+
 def test_mode_switch_buttons(form):
     """Clicking a mode goes to it, and clicking the mode in use changes nothing"""
     form.show()

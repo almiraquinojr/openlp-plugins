@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+# OpenLP 3.1.7 source the tests run against
+.openlp/
+dist/

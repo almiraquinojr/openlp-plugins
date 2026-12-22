@@ -203,9 +203,14 @@ read_string() {
 # Prints a data folder that was moved in Settings > Advanced, or nothing. OpenLP saves it as JSON, such as
 #   {"parts": ["/", "srv", "OpenLP"], "json_meta": {"class": "Path", "version": 1}}
 moved_data_folder() {
-    local value='' rest decoded path=''
+    local value='' rest decoded path='' copy
     if [ "$os" = macos ]; then
-        value=$(defaults read "$settings" 'advanced.data path' 2>/dev/null) || true
+        # Through a copy: "defaults" knows the latest settings, but its "read" escapes backslashes
+        copy=$(mktemp "${TMPDIR:-/tmp}/openlp-settings.XXXXXX") || return 1
+        if defaults export "$settings" - >"$copy" 2>/dev/null; then
+            value=$(/usr/libexec/PlistBuddy -c 'Print ":advanced.data path"' "$copy" 2>/dev/null) || value=''
+        fi
+        rm -f "$copy"
     elif [ -f "$settings" ]; then
         value=$(sed -n '/^\[advanced\]/,/^\[/s/^data%20path=//p' "$settings" | head -n 1)
         if [ "${value:0:1}" = '"' ]; then
@@ -243,9 +248,9 @@ find_data_folder() {
 }
 
 is_openlp_running() {
-    # On Linux it is a Python script. This must not match a path that merely has "openlp" in it, such as this one's.
+    # On macOS it is an app, on Linux a Python script. This must not match a path that merely has "openlp" in it, such as this one's.
     pgrep -u "$(id -u)" -x OpenLP >/dev/null 2>&1 ||
-        pgrep -u "$(id -u)" -f '^([^ ]*/)?(python[0-9.]* (-[^ ]+ )*)?([^ ]*/)?[Oo]pen[Ll][Pp]( |$)' >/dev/null 2>&1
+        pgrep -u "$(id -u)" -f '^([^ ]*/)?([Pp]ython[0-9.]* (-[^ ]+ )*)?([^ ]*/)?[Oo]pen[Ll][Pp]( |$)' >/dev/null 2>&1
 }
 
 # ---- Asking -----------------------------------------------------------------------------------------------------

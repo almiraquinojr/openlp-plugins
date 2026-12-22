@@ -211,15 +211,27 @@ clear_settings
 echo 'OpenLP is running'
 mkdir -p "$sandbox/bin-openlp"
 echo 'import time; time.sleep(60)' >"$sandbox/bin-openlp/openlp"
-"$python" "$sandbox/bin-openlp/openlp" &
-openlp_pid=$!
-sleep 1
-run --plugins songselect
-check 'it is refused' same "$code" 1
-check 'it says why' holds "$output" 'OpenLP is running'
-kill "$openlp_pid"
-wait "$openlp_pid" 2>/dev/null || true
-openlp_pid=''
+kinds=script
+if [ "$os" = macos ]; then
+    kinds='script app'
+    mkdir -p "$sandbox/My Apps/OpenLP.app/Contents/MacOS"
+    cp /bin/sleep "$sandbox/My Apps/OpenLP.app/Contents/MacOS/OpenLP"
+fi
+for kind in $kinds; do
+    case $kind in
+        script) "$python" "$sandbox/bin-openlp/openlp" & ;;
+        app) "$sandbox/My Apps/OpenLP.app/Contents/MacOS/OpenLP" 60 & ;;
+    esac
+    openlp_pid=$!
+    sleep 1
+    check "$kind: it is running" kill -0 "$openlp_pid"
+    run --plugins songselect
+    check "$kind: it is refused" same "$code" 1
+    check "$kind: it says why" holds "$output" 'OpenLP is running'
+    kill "$openlp_pid" 2>/dev/null || true
+    wait "$openlp_pid" 2>/dev/null || true
+    openlp_pid=''
+done
 check 'nothing was changed' has_exactly songselect songsync
 
 echo 'Backup that fails'

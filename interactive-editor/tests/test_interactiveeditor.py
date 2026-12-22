@@ -24,7 +24,7 @@ Tests for the InteractiveEditorWidget and VerseType visual tag methods.
 import pytest
 from unittest.mock import MagicMock, patch
 
-from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5 import QtCore, QtGui, QtTest, QtWidgets
 
 from interactiveeditor.lib.interactiveeditor import FORCED, OPTIONAL, EditorSlide, SlideSplit, find_sections, \
     find_slide_splits, join_section_lines, render_thumbnail, short_tag, \
@@ -310,19 +310,68 @@ class TestInteractiveEditorWidget:
         cursor.setPosition(block.position() + column)
         editor.text_edit.setTextCursor(cursor)
 
-    def test_insert_section_after_current_line_without_breaking_it(self, editor):
-        """Test that a new section starts after the line the cursor is in, not in the middle of it"""
-        # GIVEN: A verse with the cursor in the middle of its first line
-        editor.text_edit.setPlainText('[Verse 1]\nAmazing grace\nHow sweet')
-        self._place_cursor(editor, 1, 4)
+    def test_insert_section_above_current_line(self, editor):
+        """Test that a new section starts with the line the cursor is in, which stays whole"""
+        # GIVEN: A verse with the cursor in the middle of its second line
+        editor.text_edit.setPlainText('[Verse 1]\nAmazing grace\nHow sweet\nThe sound')
+        self._place_cursor(editor, 2, 4)
 
         # WHEN: A chorus is inserted
         editor.insert_section(VerseType.Chorus)
 
-        # THEN: The line is intact and the chorus label follows it, with the cursor ready under the label
-        assert editor.text_edit.toPlainText() == '[Verse 1]\nAmazing grace\n\n[Chorus 1]\nHow sweet'
-        assert editor.text_edit.textCursor().block().text() == 'How sweet'
-        assert editor.text_edit.textCursor().block().previous().text() == '[Chorus 1]'
+        # THEN: The chorus label is above the line, and the cursor is still at the same place in it
+        assert editor.text_edit.toPlainText() == \
+            '[Verse 1]\nAmazing grace\n\n[Chorus 1]\nHow sweet\nThe sound'
+        cursor = editor.text_edit.textCursor()
+        assert (cursor.block().text(), cursor.positionInBlock()) == ('How sweet', 4)
+
+    @pytest.mark.parametrize('text, line, expected, cursor_line', [
+        ('[Verse 1]\nOne\nTwo', 1, '[Verse 1]\nOne\n\n[Chorus 1]\nTwo', 4),
+        ('[Verse 1]\nOne', 1, '[Verse 1]\nOne\n\n[Chorus 1]\n', 4),
+        ('[Verse 1]\nOne  ', 1, '[Verse 1]\nOne  \n\n[Chorus 1]\n', 4),
+        ('[Verse 1]\nOne\n\n[Verse 2]\nTwo', 1, '[Verse 1]\nOne\n\n[Chorus 1]\n\n[Verse 2]\nTwo', 4),
+        # A label is not lyrics: before it, from its end too
+        ('[Verse 1]\nOne\n\n[Verse 2]\nTwo', 3, '[Verse 1]\nOne\n\n[Chorus 1]\n\n[Verse 2]\nTwo', 4),
+    ])
+    def test_insert_section_at_end_of_line(self, editor, text, line, expected, cursor_line):
+        """Test that from the end of a line the section goes below it, with the cursor under the label"""
+        editor.text_edit.setPlainText(text)
+        self._place_cursor(editor, line, 9 if line == 3 else 3)
+        editor.insert_section(VerseType.Chorus)
+        assert editor.text_edit.toPlainText() == expected
+        cursor = editor.text_edit.textCursor()
+        assert (cursor.blockNumber(), cursor.positionInBlock()) == (cursor_line, 0)
+
+    @pytest.mark.parametrize('method, split', [('insert_slide_split', ''), ('insert_optional_split', '[---]')])
+    @pytest.mark.parametrize('text, expected', [
+        ('[Verse 1]\nOne\nTwo', '[Verse 1]\nOne\n{split}\nTwo'),
+        ('[Verse 1]\nOne', '[Verse 1]\nOne\n{split}\n'),
+        ('[Verse 1]\nOne\n\nTwo', '[Verse 1]\nOne\n{split}\nTwo'),
+        ('[Verse 1]\nOne\n\n[Verse 2]\nTwo', '[Verse 1]\nOne\n{split}\n\n\n[Verse 2]\nTwo'),
+    ])
+    def test_insert_split_at_end_of_line(self, editor, method, split, text, expected):
+        """Test that from the end of a line the split goes below it, with the cursor on the new slide"""
+        editor.text_edit.setPlainText(text)
+        self._place_cursor(editor, 1, 3)
+        getattr(editor, method)()
+        assert editor.text_edit.toPlainText() == expected.format(split=split)
+        cursor = editor.text_edit.textCursor()
+        assert (cursor.blockNumber(), cursor.positionInBlock()) == (3, 0)
+
+    @pytest.mark.parametrize('method, args', [
+        ('insert_section', (VerseType.Chorus,)), ('insert_slide_split', ()), ('insert_optional_split', ())])
+    @pytest.mark.parametrize('text', ['[Verse 1]\nOne\nTwo', '[Verse 1]\nOne', '[Verse 1]\nOne\n\n[Verse 2]\nTwo'])
+    def test_end_of_line_is_like_pressing_enter_first(self, editor, method, args, text):
+        """Test that inserting at the end of a line gives the same as pressing Enter there and then inserting"""
+        results = []
+        for press_enter in (False, True):
+            editor.text_edit.setPlainText(text)
+            self._place_cursor(editor, 1, 3)
+            if press_enter:
+                QtTest.QTest.keyClick(editor.text_edit, QtCore.Qt.Key_Return)
+            getattr(editor, method)(*args)
+            results.append((editor.text_edit.toPlainText(), editor.text_edit.textCursor().position()))
+        assert results[0] == results[1]
 
     def test_insert_section_on_label_goes_before_it(self, editor):
         """Test that inserting while on a label puts the new section before that label"""
@@ -338,11 +387,12 @@ class TestInteractiveEditorWidget:
         assert editor.text_edit.textCursor().block().previous().text() == '[Chorus 1]'
 
     @pytest.mark.parametrize('text, line, expected', [
-        ('[Verse 1]\nOne', 1, '[Verse 1]\nOne\n\n[Chorus 1]\n'),
+        ('[Verse 1]\nOne', 1, '[Verse 1]\n\n[Chorus 1]\nOne'),
         ('[Verse 1]\nOne\n', 2, '[Verse 1]\nOne\n\n[Chorus 1]\n'),
         ('[Verse 1]\nOne\n\n', 3, '[Verse 1]\nOne\n\n[Chorus 1]\n'),
         ('[Verse 1]\nOne\n\nTwo', 2, '[Verse 1]\nOne\n\n[Chorus 1]\nTwo'),
-        ('[Verse 1]\nOne\n\n[Verse 2]\nTwo', 1, '[Verse 1]\nOne\n\n[Chorus 1]\n\n[Verse 2]\nTwo'),
+        ('[Verse 1]\nOne\n\nTwo', 3, '[Verse 1]\nOne\n\n[Chorus 1]\nTwo'),
+        ('[Verse 1]\nOne\n[---]\nTwo', 3, '[Verse 1]\nOne\n\n[Chorus 1]\nTwo'),
         ('[Verse 1]\nOne\n\n[Verse 2]\nTwo', 2, '[Verse 1]\nOne\n\n[Chorus 1]\n\n[Verse 2]\nTwo'),
         ('[Verse 1]\nOne\n[Verse 2]\nTwo', 2, '[Verse 1]\nOne\n\n[Chorus 1]\n\n[Verse 2]\nTwo'),
         ('\n\nOne', 0, '[Chorus 1]\nOne'),
@@ -373,19 +423,94 @@ class TestInteractiveEditorWidget:
         # THEN: The label is the first line
         assert editor.text_edit.toPlainText() == '[Verse 1]\n'
 
-    def test_insert_slide_split_after_current_line(self, editor):
-        """Test that splitting a slide adds an empty line after the cursor's line, keeping the line whole"""
-        # GIVEN: A verse with the cursor in the middle of its first line
-        editor.text_edit.setPlainText('[Verse 1]\nLine one\nLine two')
-        self._place_cursor(editor, 1, 3)
+    @pytest.mark.parametrize('method, split', [('insert_slide_split', ''), ('insert_optional_split', '[---]')])
+    @pytest.mark.parametrize('text, line, column, expected, cursor_line', [
+        # Above the cursor's line, which stays whole
+        ('[Verse 1]\nOne\nTwo\nThree', 2, 2, '[Verse 1]\nOne\n{split}\nTwo\nThree', 3),
+        # At the empty line the cursor is on, also while typing at the end or before the next section
+        ('[Verse 1]\nOne\n', 2, 0, '[Verse 1]\nOne\n{split}\n', 3),
+        ('[Verse 1]\nOne\n\n[Verse 2]\nTwo', 2, 0, '[Verse 1]\nOne\n{split}\n\n\n[Verse 2]\nTwo', 3),
+        # In place of the split that is already there
+        ('[Verse 1]\nOne\n\nTwo', 3, 1, '[Verse 1]\nOne\n{split}\nTwo', 3),
+        ('[Verse 1]\nOne\n[---]\nTwo', 3, 1, '[Verse 1]\nOne\n{split}\nTwo', 3),
+        # Not where a slide starts anyway
+        ('[Verse 1]\nOne', 1, 1, '[Verse 1]\nOne', 1),
+        ('[Verse 1]\nOne\n\n[Verse 2]\nTwo', 3, 1, '[Verse 1]\nOne\n\n[Verse 2]\nTwo', 3),
+        ('One', 0, 1, 'One', 0),
+    ])
+    def test_insert_split(self, editor, method, split, text, line, column, expected, cursor_line):
+        """Test that both kinds of split go above the cursor's line, and the cursor stays where it is in the text"""
+        # GIVEN: Lyrics with the cursor on the given line
+        editor.text_edit.setPlainText(text)
+        self._place_cursor(editor, line, column)
 
         # WHEN: The slide is split
-        editor.insert_slide_split()
+        getattr(editor, method)()
 
-        # THEN: An empty line follows the cursor's line, the cursor is on the next slide, and get_verses sees a split
-        assert editor.text_edit.toPlainText() == '[Verse 1]\nLine one\n\nLine two'
-        assert editor.text_edit.textCursor().block().text() == 'Line two'
-        assert editor.get_verses() == [('v1', 'Line one\n[--}{--]\nLine two')]
+        # THEN: The split is above the line, the cursor did not move in the text, and it is one step to undo
+        assert editor.text_edit.toPlainText() == expected.format(split=split)
+        cursor = editor.text_edit.textCursor()
+        assert (cursor.blockNumber(), cursor.positionInBlock()) == (cursor_line, column)
+        editor.text_edit.undo()
+        assert editor.text_edit.toPlainText() == text
+
+    def test_insert_split_is_saved(self, editor):
+        """Test that the splits are saved as OpenLP's own"""
+        for method, tag in ((editor.insert_slide_split, '[--}{--]'), (editor.insert_optional_split, '[---]')):
+            editor.text_edit.setPlainText('[Verse 1]\nOne\nTwo')
+            self._place_cursor(editor, 2)
+            method()
+            assert editor.get_verses() == [('v1', 'One\n' + tag + '\nTwo')]
+
+    @pytest.mark.parametrize('split', ['', '[---]'])
+    @pytest.mark.parametrize('key, line, column, expected', [
+        (QtCore.Qt.Key_Backspace, 3, 0, (2, 0)),      # At the start of the line below: stays there
+        (QtCore.Qt.Key_Backspace, 2, 0, (1, 3)),      # On the split: to the end of the line above
+        (QtCore.Qt.Key_Delete, 1, 3, (1, 3)),         # At the end of the line above: stays there
+        (QtCore.Qt.Key_Delete, 2, 0, (2, 0)),         # On the split: to the start of the line below
+    ])
+    def test_delete_split(self, editor, split, key, line, column, expected):
+        """Test that Backspace and Delete remove an optional split just like the empty line of a forced one"""
+        # GIVEN: Two lines with a split between them
+        text = '[Verse 1]\nOne\n' + split + '\nTwo'
+        editor.text_edit.setPlainText(text)
+        self._place_cursor(editor, line, column)
+
+        # WHEN: The key is pressed
+        QtTest.QTest.keyClick(editor.text_edit, key)
+
+        # THEN: The split is gone, the cursor is where it should be, and it is one step to undo
+        assert editor.text_edit.toPlainText() == '[Verse 1]\nOne\nTwo'
+        cursor = editor.text_edit.textCursor()
+        assert (cursor.blockNumber(), cursor.positionInBlock()) == expected
+        editor.text_edit.undo()
+        assert editor.text_edit.toPlainText() == text
+
+    @pytest.mark.parametrize('key', [QtCore.Qt.Key_Backspace, QtCore.Qt.Key_Delete])
+    @pytest.mark.parametrize('column', range(6))
+    def test_delete_inside_optional_split(self, editor, key, column):
+        """Test that the hidden marker cannot be broken up, wherever in it the cursor is"""
+        editor.text_edit.setPlainText('[Verse 1]\nOne\n[---]\nTwo')
+        self._place_cursor(editor, 2, column)
+        QtTest.QTest.keyClick(editor.text_edit, key)
+        assert editor.text_edit.toPlainText() == '[Verse 1]\nOne\nTwo'
+
+    def test_delete_optional_split_on_first_line(self, editor):
+        """Test removing a marker that has no line above it"""
+        editor.text_edit.setPlainText('[---]\nOne')
+        self._place_cursor(editor, 1)
+        QtTest.QTest.keyClick(editor.text_edit, QtCore.Qt.Key_Backspace)
+        assert editor.text_edit.toPlainText() == 'One'
+
+    def test_backspace_elsewhere_is_unchanged(self, editor):
+        """Test that Backspace next to a split, within a line or with a selection, does what it always does"""
+        editor.text_edit.setPlainText('[Verse 1]\nOne\n[---]\nTwo')
+        self._place_cursor(editor, 3, 1)
+        QtTest.QTest.keyClick(editor.text_edit, QtCore.Qt.Key_Backspace)
+        assert editor.text_edit.toPlainText() == '[Verse 1]\nOne\n[---]\nwo'
+        editor.text_edit.selectAll()
+        QtTest.QTest.keyClick(editor.text_edit, QtCore.Qt.Key_Backspace)
+        assert editor.text_edit.toPlainText() == ''
 
     def _select(self, editor, start, end):
         cursor = editor.text_edit.textCursor()
@@ -525,20 +650,6 @@ class TestInteractiveEditorWidget:
         # THEN: The optional split has no slide number, and the forced split starts slide 2
         assert splits == {2: SlideSplit(OPTIONAL, None), 4: SlideSplit(FORCED, 2)}
 
-    def test_insert_optional_split(self, editor):
-        """Test that an optional split is added as a marker line after the cursor's line"""
-        # GIVEN: A verse with the cursor in its first line
-        editor.text_edit.setPlainText('[Verse 1]\nOne\nTwo')
-        self._place_cursor(editor, 1, 1)
-
-        # WHEN: An optional split is added
-        editor.insert_optional_split()
-
-        # THEN: The marker follows the line, the cursor is on the next line, and it is saved as optional
-        assert editor.text_edit.toPlainText() == '[Verse 1]\nOne\n[---]\nTwo'
-        assert editor.text_edit.textCursor().block().text() == 'Two'
-        assert editor.get_verses() == [('v1', 'One\n[---]\nTwo')]
-
     def test_find_sections(self, editor):
         """Test that sections run from their label to their last line of lyrics"""
         # GIVEN: Two sections separated by a blank line
@@ -617,11 +728,11 @@ class TestInteractiveEditorWidget:
 
     def test_section_label_after_bold_line_is_not_bold(self, editor):
         """Test that a section inserted after formatted lyrics gets a plain label that is still recognised"""
-        # GIVEN: A fully bold verse line with the cursor at its end
-        editor.text_edit.setPlainText('[Verse 1]\nAmazing grace')
+        # GIVEN: A fully bold verse line with the cursor on the empty line after it
+        editor.text_edit.setPlainText('[Verse 1]\nAmazing grace\n')
         self._select(editor, 10, 23)
         editor.toggle_formatting('st')
-        self._place_cursor(editor, 1, 13)
+        self._place_cursor(editor, 2)
 
         # WHEN: A chorus is inserted and text typed into it
         editor.insert_section(VerseType.Chorus)
@@ -629,6 +740,15 @@ class TestInteractiveEditorWidget:
 
         # THEN: The chorus label and its text are plain
         assert editor.get_verses() == [('v1', '{st}Amazing grace{/st}'), ('c1', 'Chorus line')]
+
+    def test_section_label_above_bold_line_is_not_bold(self, editor):
+        """Test that a section inserted above formatted lyrics gets a plain label, and the lyrics keep theirs"""
+        editor.text_edit.setPlainText('[Verse 1]\nOne\nAmazing grace')
+        self._select(editor, 14, 27)
+        editor.toggle_formatting('st')
+        self._place_cursor(editor, 2, 3)
+        editor.insert_section(VerseType.Chorus)
+        assert editor.get_verses() == [('v1', 'One'), ('c1', '{st}Amazing grace{/st}')]
 
     def test_right_click_menu_offers_insert_section(self, editor):
         """Test that the editor's right-click menu starts with an Insert section submenu of every section type"""

@@ -36,6 +36,8 @@ and the interactive editor. The song editor opens in the mode used last.
   the right-click menu, and click in the margin to change a section's type.
 - **Slides** are split at an empty line (Ctrl+Enter). An *optional split* (Ctrl+Shift+Enter) only splits when the text
   does not fit on one slide.
+- **New sections and splits go above the line the cursor is on**, so that line starts the new section or slide. At the
+  end of a line they go below it, and on an empty line right there. Backspace or Delete next to a split removes it.
 - **Formatting tags** are shown as styling. Bold, italic and all other tags are in the tools above
   the lyrics.
 - **Text size**: the two *A* buttons above the lyrics (Ctrl+- and Ctrl++) change the size of the text in the editor

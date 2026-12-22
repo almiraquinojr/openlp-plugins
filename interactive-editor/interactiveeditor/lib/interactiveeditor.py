@@ -663,6 +663,50 @@ class LyricsTextEdit(SpellTextEdit):
                     self.textCursor().insertText(html['start tag'])
                 return
 
+    def keyPressEvent(self, event):
+        """
+        Backspace and Delete remove an optional split as a whole, the way they remove the empty line of a forced one.
+        """
+        if event.key() in (QtCore.Qt.Key.Key_Backspace, QtCore.Qt.Key.Key_Delete) and \
+                self._delete_optional_split(event.key() == QtCore.Qt.Key.Key_Backspace):
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def _delete_optional_split(self, is_backspace):
+        """
+        Remove the optional split marker line that Backspace or Delete would otherwise break up: the line the cursor
+        is on, or the one it is about to be joined with.
+
+        :param is_backspace: Whether to look before the cursor, and not after it
+        :return: Whether there was one to remove
+        """
+        cursor = self.textCursor()
+        if cursor.hasSelection():
+            return False
+        block = cursor.block()
+        on_marker = block.text().strip() == OPTIONAL_SPLIT
+        if not on_marker:
+            if not (cursor.atBlockStart() if is_backspace else cursor.atBlockEnd()):
+                return False
+            block = block.previous() if is_backspace else block.next()
+            if not block.isValid() or block.text().strip() != OPTIONAL_SPLIT:
+                return False
+        # The marker goes with the line break before it, or after it on the first line
+        has_line_above = block.previous().isValid()
+        cursor.setPosition(block.position() - 1 if has_line_above else 0)
+        if has_line_above:
+            cursor.setPosition(block.position() + block.length() - 1, QtGui.QTextCursor.MoveMode.KeepAnchor)
+        else:
+            cursor.movePosition(QtGui.QTextCursor.MoveOperation.NextBlock, QtGui.QTextCursor.MoveMode.KeepAnchor)
+        cursor.removeSelectedText()
+        # Now at the end of the line above. The cursor belongs on the line below when it was there, or when Delete was
+        # pressed on the split itself
+        if has_line_above and on_marker != is_backspace:
+            cursor.movePosition(QtGui.QTextCursor.MoveOperation.NextBlock)
+        self.setTextCursor(cursor)
+        return True
+
     def insertFromMimeData(self, source):
         """
         Paste as plain text, showing any formatting tags in it as styling.
@@ -801,33 +845,70 @@ class InteractiveEditorWidget(QtWidgets.QWidget):
             action.triggered.connect(self._on_insert_verse_action)
         return menu
 
+    def _select_gap(self):
+        """
+        Find the gap where something is inserted: the empty lines and optional split markers between two lines of text.
+        That is the gap above the line the cursor is on, or on an empty line the one the cursor is in. At the end of a
+        line of lyrics it is the one below, as if Enter was pressed first.
+
+        :return: (cursor, above, below, column): a cursor with the gap selected, from the end of the text block above it
+            to the start of the one below; those blocks, which are not valid at the start or end of the lyrics; and
+            the text cursor's column in ``below``, 0 when it was not in that line
+        """
+        text_cursor = self.text_edit.textCursor()
+        below = text_cursor.block()
+        text, column = below.text(), text_cursor.positionInBlock()
+        if _gap_kind(text):
+            column = 0
+        elif not text[column:].strip() and not from_visual_tag(text):
+            below = below.next()
+            column = 0
+        above = below.previous()
+        while above.isValid() and _gap_kind(above.text()):
+            above = above.previous()
+        while below.isValid() and _gap_kind(below.text()):
+            below = below.next()
+        cursor = QtGui.QTextCursor(self.text_edit.document())
+        cursor.setPosition(above.position() + above.length() - 1 if above.isValid() else 0)
+        if below.isValid():
+            cursor.setPosition(below.position(), QtGui.QTextCursor.MoveMode.KeepAnchor)
+        else:
+            cursor.movePosition(QtGui.QTextCursor.MoveOperation.End, QtGui.QTextCursor.MoveMode.KeepAnchor)
+        return cursor, above, below, column
+
+    def _insert_split(self, marker):
+        """
+        Split the slide at the gap :meth:`_select_gap` finds. A split that is already there is replaced. The cursor
+        stays where it is in the text, or goes to the line below the split when it was at the end of the line above.
+
+        :param marker: The line that makes the split: empty, or the optional split marker
+        """
+        on_label = from_visual_tag(self.text_edit.textCursor().block().text())
+        cursor, above, below, column = self._select_gap()
+        # A section's first line starts a slide already
+        if not on_label and above.isValid() and not from_visual_tag(above.text()):
+            position = cursor.selectionStart()
+            split = '\n' + marker + '\n'
+            # Before the next label, the new slide needs a line of its own to type on
+            before_label = below.isValid() and from_visual_tag(below.text())
+            cursor.insertText(split + ('\n\n' if before_label else ''), QtGui.QTextCharFormat())
+            cursor.setPosition(position + len(split) + column)
+            self.text_edit.setTextCursor(cursor)
+        self.text_edit.setFocus()
+
     def insert_slide_split(self):
         """
-        Split the slide after the line the cursor is on, by inserting an empty line there.
+        Split the slide above the line the cursor is on, or below it from the end of the line, with an empty line.
         """
-        cursor = self.text_edit.textCursor()
-        cursor.movePosition(QtGui.QTextCursor.MoveOperation.EndOfBlock)
-        cursor.insertText('\n', QtGui.QTextCharFormat())
-        # Leave the cursor at the start of the new slide
-        cursor.movePosition(QtGui.QTextCursor.MoveOperation.NextBlock)
-        self.text_edit.setTextCursor(cursor)
-        self.text_edit.setFocus()
+        self._insert_split('')
 
     def insert_optional_split(self):
         """
-        Add an optional split after the line the cursor is on: the slide is only split there when the text does not
-        fit on one slide. It is kept as an optional split marker line, drawn as a dotted rule.
+        Add an optional split above the line the cursor is on, or below it from the end of the line: the slide is only
+        split there when the text does not fit on one slide. It is kept as an optional split marker line, drawn as a
+        dotted rule.
         """
-        cursor = self.text_edit.textCursor()
-        cursor.movePosition(QtGui.QTextCursor.MoveOperation.EndOfBlock)
-        cursor.insertText('\n' + OPTIONAL_SPLIT, QtGui.QTextCharFormat())
-        # Leave the cursor on the line after the split
-        if cursor.block().next().isValid():
-            cursor.movePosition(QtGui.QTextCursor.MoveOperation.NextBlock)
-        else:
-            cursor.insertText('\n', QtGui.QTextCharFormat())
-        self.text_edit.setTextCursor(cursor)
-        self.text_edit.setFocus()
+        self._insert_split(OPTIONAL_SPLIT)
 
     def toggle_formatting(self, code):
         """
@@ -1219,41 +1300,30 @@ class InteractiveEditorWidget(QtWidgets.QWidget):
 
     def insert_section(self, verse_type_index):
         """
-        Insert the next numbered label of a section type, e.g. '[Chorus 2]', without breaking a line of lyrics: after
-        the line the cursor is on, or before it when the cursor is on another label. The empty lines already there are
-        replaced, so there is always one empty line above the label and none between it and the lyrics after it.
+        Insert the next numbered label of a section type, e.g. '[Chorus 2]', above the line the cursor is on, or below
+        it from the end of the line. The lines after the label become the new section. The empty lines and splits
+        already there are replaced, so there is always one empty line above the label and none between it and the lyrics
+        after it.
 
         :param verse_type_index: The index of the section type in :class:`VerseType`
         """
         verse_tag = VerseType.tags[verse_type_index]
         visual_tag = to_visual_tag(verse_tag, str(self._next_section_number(verse_tag)))
-        cursor = self.text_edit.textCursor()
         # Labels never take on the formatting of the lyrics around them
         plain = QtGui.QTextCharFormat()
-        # The nearest lines with text above and below the new label
-        block = cursor.block()
-        on_label = from_visual_tag(block.text())
-        above = block.previous() if on_label else block
-        below = block if on_label else block.next()
-        while above.isValid() and not above.text().strip():
-            above = above.previous()
-        while below.isValid() and not below.text().strip():
-            below = below.next()
-        # Replace everything between those lines
-        cursor.setPosition(above.position() + above.length() - 1 if above.isValid() else 0)
-        if below.isValid():
-            cursor.setPosition(below.position(), QtGui.QTextCursor.MoveMode.KeepAnchor)
-        else:
-            cursor.movePosition(QtGui.QTextCursor.MoveOperation.End, QtGui.QTextCursor.MoveMode.KeepAnchor)
+        cursor, above, below, column = self._select_gap()
         # Before another label, the new section needs a line of its own to type on
         before_label = below.isValid() and from_visual_tag(below.text())
         cursor.insertText('{gap}{tag}\n{line}'.format(gap='\n\n' if above.isValid() else '', tag=visual_tag,
                                                       line='\n' if before_label else ''), plain)
-        # Leave the cursor on the line under the new label
+        # Leave the cursor where it was in the text, or on the empty line under the new label
         if before_label:
             cursor.movePosition(QtGui.QTextCursor.MoveOperation.PreviousBlock)
+        elif column:
+            cursor.setPosition(cursor.position() + column)
         self.text_edit.setTextCursor(cursor)
-        self.text_edit.setCurrentCharFormat(plain)
+        if not cursor.block().text():
+            self.text_edit.setCurrentCharFormat(plain)
         self.text_edit.setFocus()
 
     def cleanup(self):

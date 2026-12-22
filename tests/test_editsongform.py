@@ -27,6 +27,7 @@ import pytest
 from PyQt5 import QtCore, QtWidgets
 
 from interactiveeditor.lib.editsongform import InteractiveEditSongForm
+from interactiveeditor.lib.interactiveeditor import TEXT_SIZES
 from openlp.core.common.registry import Registry
 from openlp.core.lib.theme import Theme
 
@@ -42,7 +43,8 @@ def form(settings, state):
     Registry().register('interactive_editor_plugin', MagicMock(is_active=MagicMock(return_value=True)))
     settings.extend_default_settings({'interactive_editor/interactive mode': False,
                                       'interactive_editor/geometry': QtCore.QByteArray(),
-                                      'interactive_editor/splitter': QtCore.QByteArray()})
+                                      'interactive_editor/lyrics split': QtCore.QByteArray(),
+                                      'interactive_editor/text size': 150})
     edit_form = InteractiveEditSongForm(MagicMock(), main_window, MagicMock())
     assert edit_form.has_interactive_mode
     edit_form.interactive_editor.setup_preview = MagicMock()
@@ -240,7 +242,61 @@ def test_interactive_size(form, settings):
     form.on_mode_toggle()
     assert form.size() == classic_size
     assert not settings.value('interactive_editor/geometry').isEmpty()
-    assert not settings.value('interactive_editor/splitter').isEmpty()
+    assert not settings.value('interactive_editor/lyrics split').isEmpty()
+
+
+def test_slide_gets_the_room(form, qtbot):
+    """The lyrics get 40% of the width and larger text, the slide the rest, with the slide strip at the bottom"""
+    form.show()
+    _to_interactive(form, '[Verse 1]\nOne')
+    form.resize(1100, 760)
+    editor = form.interactive_editor
+    qtbot.waitUntil(lambda: editor.width() > 1000)
+    lyrics, preview = editor.lyrics_container, editor.preview_frame
+    assert lyrics.width() / editor.width() == pytest.approx(0.4, abs=0.01)
+    assert preview.width() / editor.width() == pytest.approx(0.6, abs=0.01)
+    assert preview.height() > editor.height() * 0.6
+    assert editor.text_edit.font().pointSizeF() > form.title_edit.font().pointSizeF() * 1.4
+    assert lyrics.height() == editor.height()
+    assert editor.slide_list.geometry().bottom() == editor.preview_container.rect().bottom()
+    # A larger window keeps the proportions
+    preview_size = preview.size()
+    form.resize(1300, 900)
+    qtbot.waitUntil(lambda: preview.width() > preview_size.width() and preview.height() > preview_size.height())
+    assert lyrics.width() / editor.width() == pytest.approx(0.4, abs=0.01)
+
+
+def test_text_size(form, settings, qtbot):
+    """The toolbar's buttons and Ctrl++/- resize the lyrics' text on screen only, stop at the ends, and are kept"""
+    form.show()
+    _to_interactive(form, '[Verse 1]\nOne')
+    editor, text_edit = form.interactive_editor, form.interactive_editor.text_edit
+    verses, start, gutter = editor.get_verses(), text_edit.font().pointSizeF(), text_edit.gutter.width()
+    form.text_larger_action.trigger()
+    assert text_edit.font().pointSizeF() > start and text_edit.gutter.width() > gutter
+    assert text_edit.gutter.width() == text_edit.viewportMargins().left()
+    assert settings.value('interactive_editor/text size') == 175
+    qtbot.waitUntil(form.isActiveWindow)
+    text_edit.setFocus()
+    qtbot.keyClick(text_edit, QtCore.Qt.Key_Minus, QtCore.Qt.ControlModifier)
+    assert text_edit.font().pointSizeF() == start
+    qtbot.keyClick(text_edit, QtCore.Qt.Key_Equal, QtCore.Qt.ControlModifier)
+    assert text_edit.text_size == 175
+    for _ in TEXT_SIZES:
+        form.text_larger_action.trigger()
+    assert text_edit.text_size == TEXT_SIZES[-1] and not form.text_larger_action.isEnabled()
+    for _ in TEXT_SIZES:
+        form.text_smaller_action.trigger()
+    assert text_edit.text_size == TEXT_SIZES[0] and not form.text_smaller_action.isEnabled()
+    assert form.text_larger_action.isEnabled() and editor.get_verses() == verses
+
+
+def test_text_size_is_restored(form, settings):
+    """A new song form starts with the text size used last"""
+    settings.setValue('interactive_editor/text size', 200)
+    again = InteractiveEditSongForm(MagicMock(), form.parent(), MagicMock())
+    assert again.has_interactive_mode and again.interactive_editor.text_edit.text_size == 200
+    again.close()
 
 
 @pytest.mark.parametrize('close, restore', [('reject', True), ('close', True), ('accept', False)])

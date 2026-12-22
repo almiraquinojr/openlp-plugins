@@ -55,6 +55,8 @@ and the interactive editor. The song editor opens in the mode used last.
   does not fit on one slide.
 - **Formatting tags** are shown as styling. Bold, italic and all other tags are in the tools above
   the lyrics.
+- **Text size**: the two *A* buttons above the lyrics (Ctrl+- and Ctrl++) change the size of the text in the editor
+  only, never on the slides. The size is remembered.
 - **The strip under the preview** shows every slide; click one to go to it. Slides that are too long for the screen
   have a red border.
 - **From the Preview panel** (its edit button), the panel follows the edits as you type. Live never does, and *Cancel*

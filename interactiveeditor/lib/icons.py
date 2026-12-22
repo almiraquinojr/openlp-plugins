@@ -31,6 +31,8 @@ ICONS = {
     'interactive_edit': 'mdi.monitor-edit',
     'optional_split': 'mdi.dots-horizontal',
     'split_slide': 'mdi.format-page-break',
+    'text_larger': 'mdi.format-font-size-increase',
+    'text_smaller': 'mdi.format-font-size-decrease',
 }
 
 

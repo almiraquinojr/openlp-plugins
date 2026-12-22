@@ -54,7 +54,9 @@ Settings.extend_default_settings({
     'interactive_editor/status': PluginStatus.Active,
     'interactive_editor/interactive mode': False,          # Open the song editor in interactive mode
     'interactive_editor/geometry': QtCore.QByteArray(),    # The song editor's size in interactive mode
-    'interactive_editor/splitter': QtCore.QByteArray(),    # The lyrics/preview split
+    # The lyrics/preview split. (Up to 0.2.x it was 'splitter'; renamed so that old splits do not hide the new layout)
+    'interactive_editor/lyrics split': QtCore.QByteArray(),
+    'interactive_editor/text size': 150,                  # The lyrics' text size, in percent of the form's
 })
 
 

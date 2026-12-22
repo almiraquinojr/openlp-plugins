@@ -49,8 +49,12 @@ log = logging.getLogger(__name__)
 PREVIEW_DEBOUNCE_MS = 300
 # Paging the slides renders every slide, so it waits a little longer after typing stops than the preview does
 OVERFLOW_CHECK_DEBOUNCE_MS = 500
-SPLITTER_LEFT_WIDTH = 600
-SPLITTER_RIGHT_WIDTH = 400
+# The lyrics and the slide share the width 40:60, whatever the window's size
+LYRICS_SHARE = 40
+PREVIEW_SHARE = 60
+# The lyrics' text size, in percent of the rest of the form's
+TEXT_SIZES = (100, 125, 150, 175, 200, 250, 300)
+DEFAULT_TEXT_SIZE = 150
 
 
 FORCED = 'forced'
@@ -500,9 +504,22 @@ class LyricsTextEdit(SpellTextEdit):
         self.textChanged.connect(self.viewport().update)
         # The section gutter scrolls with the text and is redrawn when the text changes
         self.gutter = SectionGutter(self)
-        self.setViewportMargins(self.gutter_width(), 0, 0, 0)
+        self._form_point_size = self.font().pointSizeF()
+        self.set_text_size(DEFAULT_TEXT_SIZE)
         self.updateRequest.connect(self._update_gutter)
         self.textChanged.connect(self.gutter.update)
+
+    def set_text_size(self, percent):
+        """
+        Set the size of the text on screen, in percent of the form's. The gutter and the slide rules follow it; the
+        song and its slides do not change.
+        """
+        self.text_size = min(TEXT_SIZES, key=lambda size: abs(size - percent))
+        font = QtGui.QFont(self.font())
+        font.setPointSizeF(self._form_point_size * self.text_size / 100)
+        self.setFont(font)
+        self.setViewportMargins(self.gutter_width(), 0, 0, 0)
+        self._place_gutter()
 
     def gutter_width(self):
         """
@@ -518,6 +535,9 @@ class LyricsTextEdit(SpellTextEdit):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self._place_gutter()
+
+    def _place_gutter(self):
         contents = self.contentsRect()
         self.gutter.setGeometry(QtCore.QRect(contents.left(), contents.top(), self.gutter_width(), contents.height()))
 
@@ -733,14 +753,15 @@ class InteractiveEditorWidget(QtWidgets.QWidget):
         self.preview_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.aspect_ratio_layout.addWidget(self.preview_label)
 
-        # The preview, with the strip of all slides under it
-        self.preview_layout.addWidget(self.preview_frame)
+        # The preview takes all the height it can get, with the strip of all slides at the bottom
+        self.preview_layout.addWidget(self.preview_frame, 1)
         self.slide_list = SlideStrip(self.preview_container, self.ratio)
         self.slide_list.slideClicked.connect(self._on_slide_clicked)
         self.preview_layout.addWidget(self.slide_list)
-        self.preview_layout.addStretch()
         self.splitter.addWidget(self.preview_container)
-        self.splitter.setSizes([SPLITTER_LEFT_WIDTH, SPLITTER_RIGHT_WIDTH])
+        self.splitter.setStretchFactor(0, LYRICS_SHARE)
+        self.splitter.setStretchFactor(1, PREVIEW_SHARE)
+        self.splitter.setSizes([LYRICS_SHARE * 10, PREVIEW_SHARE * 10])
         layout.addWidget(self.splitter)
         # Connect cursor change for preview updates
         self.text_edit.cursorPositionChanged.connect(self._on_cursor_changed)

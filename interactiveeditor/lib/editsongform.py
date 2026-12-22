@@ -24,7 +24,7 @@ OpenLP's song editor with an interactive mode: all lyrics as text on the left, t
 import logging
 import re
 
-from PyQt5 import QtCore, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets
 
 from openlp.core.common.i18n import translate
 from openlp.core.common.registry import Registry
@@ -35,7 +35,7 @@ from openlp.plugins.songs.forms.editsongform import EditSongForm
 from openlp.plugins.songs.lib import VerseType
 
 from .icons import editor_icon
-from .interactiveeditor import InteractiveEditorWidget
+from .interactiveeditor import TEXT_SIZES, InteractiveEditorWidget
 from .lyricsformatting import TAG_TOKEN
 from .previewlink import PreviewLink
 
@@ -208,7 +208,39 @@ class InteractiveEditSongForm(EditSongForm):
         self.formatting_tags_button = self._add_menu_button(
             'formattingTags', editor_icon('formatting_tags'), translate('InteractiveEditorPlugin', 'Formatting tags'),
             editor.create_formatting_menu)
+        toolbar.addSeparator()
+        # (Ctrl+= is Ctrl++ without Shift)
+        self.text_smaller_action = self._add_text_size_action(
+            'textSmaller', editor_icon('text_smaller'),
+            translate('InteractiveEditorPlugin', 'Smaller text in the editor (Ctrl+-)'), -1, ['Ctrl+-'])
+        self.text_larger_action = self._add_text_size_action(
+            'textLarger', editor_icon('text_larger'),
+            translate('InteractiveEditorPlugin', 'Larger text in the editor (Ctrl++)'), 1, ['Ctrl++', 'Ctrl+='])
         editor.set_toolbar(toolbar)
+        self._set_text_size(self.settings.value('interactive_editor/text size'))
+
+    def _add_text_size_action(self, name, icon, tooltip, step, shortcuts):
+        action = self.lyrics_toolbar.add_toolbar_action(name, icon=icon, tooltip=tooltip,
+                                                        triggers=lambda: self.on_text_size_step(step))
+        action.setShortcuts([QtGui.QKeySequence(shortcut) for shortcut in shortcuts])
+        action.setShortcutContext(QtCore.Qt.ShortcutContext.WidgetShortcut)
+        # The shortcuts work while typing in the lyrics
+        self.interactive_editor.text_edit.addAction(action)
+        return action
+
+    def on_text_size_step(self, step):
+        """
+        Make the lyrics' text one size larger (1) or smaller (-1), and remember it.
+        """
+        index = TEXT_SIZES.index(self.interactive_editor.text_edit.text_size) + step
+        self._set_text_size(TEXT_SIZES[max(0, min(index, len(TEXT_SIZES) - 1))])
+        self.settings.setValue('interactive_editor/text size', self.interactive_editor.text_edit.text_size)
+
+    def _set_text_size(self, percent):
+        text_edit = self.interactive_editor.text_edit
+        text_edit.set_text_size(percent)
+        self.text_smaller_action.setEnabled(text_edit.text_size > TEXT_SIZES[0])
+        self.text_larger_action.setEnabled(text_edit.text_size < TEXT_SIZES[-1])
 
     def _add_menu_button(self, name, icon, tooltip, create_menu):
         button = QtWidgets.QToolButton(self.lyrics_toolbar)
@@ -304,7 +336,7 @@ class InteractiveEditSongForm(EditSongForm):
             current = self.size()
             self.resize(min(max(current.width(), INTERACTIVE_EDITOR_WIDTH), available.width()),
                         min(max(current.height(), INTERACTIVE_EDITOR_HEIGHT), available.height()))
-        splitter_state = self.settings.value('interactive_editor/splitter')
+        splitter_state = self.settings.value('interactive_editor/lyrics split')
         if splitter_state:
             self.interactive_editor.splitter.restoreState(splitter_state)
 
@@ -313,7 +345,7 @@ class InteractiveEditSongForm(EditSongForm):
         Remember the interactive size and lyrics/preview split, and go back to the classic size.
         """
         self.settings.setValue('interactive_editor/geometry', self.saveGeometry())
-        self.settings.setValue('interactive_editor/splitter', self.interactive_editor.splitter.saveState())
+        self.settings.setValue('interactive_editor/lyrics split', self.interactive_editor.splitter.saveState())
         if self._classic_size:
             self.resize(self._classic_size)
 

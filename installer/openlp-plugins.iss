@@ -18,7 +18,8 @@
 ; The uninstaller removes the plugins only. It never touches the databases, the settings or the backups.
 ;
 ; Command-line parameters (besides Inno Setup's own, such as /SILENT, /VERYSILENT and /DIR=):
-;   /COMPONENTS="songsync,songselect"   The plugins to have installed: songselect, interactiveeditor, songsync.
+;   /COMPONENTS="songsync,songselect"   The plugins to have installed: songselect, interactiveeditor, songsync,
+;                            wpsoffice.
 ;                            Others are removed. Without it, a silent install updates the plugins already there.
 ;   /DATADIR="<folder>"      OpenLP's data folder, when it cannot be found on its own (portable mode).
 ;   /BACKUPDIR="<folder>"    Where to put the backups instead of %APPDATA%\openlp\songsync-backups.
@@ -49,6 +50,7 @@
 #define SongSelectSource Root + "songselect\songselect"
 #define EditorSource Root + "interactive-editor\interactiveeditor"
 #define SongSyncSource Root + "songsync\songsync"
+#define WpsOfficeSource Root + "wps-office\wpsoffice"
 
 ; ReadPluginVersion: sets PluginVersion from the __version__ line in PluginFile
 #define public PluginFile ""
@@ -81,6 +83,9 @@
 #define public PluginFile SongSyncSource + "\songsyncplugin.py"
 #expr ReadPluginVersion
 #define SongSyncVersion PluginVersion
+#define public PluginFile WpsOfficeSource + "\wpsofficeplugin.py"
+#expr ReadPluginVersion
+#define WpsOfficeVersion PluginVersion
 
 [Setup]
 AppId={#AppId}
@@ -122,6 +127,7 @@ Name: "custom"; Description: "Custom"; Flags: iscustom
 Name: "songselect"; Description: "SongSelect in Your Browser {#SongSelectVersion} - import songs from CCLI SongSelect"; Types: custom
 Name: "interactiveeditor"; Description: "Interactive Song Editor {#EditorVersion} - edit lyrics next to their slides"; Types: custom
 Name: "songsync"; Description: "SongSync {#SongSyncVersion} - keep songs the same on several computers"; Types: custom
+Name: "wpsoffice"; Description: "WPS Office {#WpsOfficeVersion} - show presentations with WPS Office"; Types: custom
 
 [InstallDelete]
 ; The code is replaced as a whole when a plugin is updated, and removed when it was unticked.
@@ -134,11 +140,15 @@ Type: filesandordirs; Name: "{app}\plugins\interactiveeditor\__pycache__"
 Type: files; Name: "{app}\plugins\songsync\*.py"
 Type: filesandordirs; Name: "{app}\plugins\songsync\lib"
 Type: filesandordirs; Name: "{app}\plugins\songsync\__pycache__"
+Type: files; Name: "{app}\plugins\wpsoffice\*.py"
+Type: filesandordirs; Name: "{app}\plugins\wpsoffice\lib"
+Type: filesandordirs; Name: "{app}\plugins\wpsoffice\__pycache__"
 
 [Files]
 Source: "{#SongSelectSource}\*"; DestDir: "{app}\plugins\songselect"; Components: songselect; Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
 Source: "{#EditorSource}\*"; DestDir: "{app}\plugins\interactiveeditor"; Components: interactiveeditor; Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
 Source: "{#SongSyncSource}\*"; DestDir: "{app}\plugins\songsync"; Components: songsync; Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
+Source: "{#WpsOfficeSource}\*"; DestDir: "{app}\plugins\wpsoffice"; Components: wpsoffice; Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
 
 [UninstallDelete]
 ; Byte code OpenLP's Python wrote while the plugins were in use.
@@ -154,6 +164,10 @@ Type: filesandordirs; Name: "{app}\plugins\songsync\__pycache__"
 Type: filesandordirs; Name: "{app}\plugins\songsync\lib\__pycache__"
 Type: dirifempty; Name: "{app}\plugins\songsync\lib"
 Type: dirifempty; Name: "{app}\plugins\songsync"
+Type: filesandordirs; Name: "{app}\plugins\wpsoffice\__pycache__"
+Type: filesandordirs; Name: "{app}\plugins\wpsoffice\lib\__pycache__"
+Type: dirifempty; Name: "{app}\plugins\wpsoffice\lib"
+Type: dirifempty; Name: "{app}\plugins\wpsoffice"
 
 [Code]
 const
@@ -424,7 +438,7 @@ var
   I: Integer;
   Any: Boolean;
 begin
-  Names := ['songselect', 'interactiveeditor', 'songsync'];
+  Names := ['songselect', 'interactiveeditor', 'songsync', 'wpsoffice'];
   Any := False;
   for I := 0 to GetArrayLength(Names) - 1 do
     Any := Any or IsPluginInstalled(Names[I]);
@@ -457,7 +471,8 @@ begin
   Result := MemoComponentsInfo;
   Removed := RemovedPlugin('songselect', 'SongSelect in Your Browser') +
              RemovedPlugin('interactiveeditor', 'Interactive Song Editor') +
-             RemovedPlugin('songsync', 'SongSync');
+             RemovedPlugin('songsync', 'SongSync') +
+             RemovedPlugin('wpsoffice', 'WPS Office');
   if Removed <> '' then
     Result := Result + NewLine + NewLine + 'Will be removed:' + NewLine + Removed;
 end;
@@ -489,6 +504,7 @@ begin
     RetireOldInstaller('songsync', '{#OldSongSyncId}');
     RetireOldInstaller('interactiveeditor', '{#OldEditorId}');
     RemoveDir(ExpandConstant('{app}\plugins\songselect'));
+    RemoveDir(ExpandConstant('{app}\plugins\wpsoffice'));
   end;
 end;
 
@@ -506,6 +522,8 @@ begin
   if WizardIsComponentSelected('songsync') then
     Text := Text + #13#10 + #13#10 + 'SongSync, the first time: set it to Active in Settings > Manage Plugins, then ' +
       'enter the server in Settings > Configure OpenLP > SongSync.';
+  if WizardIsComponentSelected('wpsoffice') then
+    Text := Text + #13#10 + #13#10 + 'WPS Office: set Presentations to Active in Settings > Manage Plugins.';
   if BackupFolder <> '' then
     Text := Text + #13#10 + #13#10 + 'The song databases were backed up to:' + #13#10 + BackupFolder;
   WizardForm.FinishedLabel.Caption := Text;

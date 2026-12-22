@@ -8,6 +8,7 @@ rebuilt.
 | [SongSelect in Your Browser](songselect/README.md) | Imports songs from CCLI SongSelect through your normal browser, as signing in no longer works in OpenLP 3.1.x's own window. |
 | [Interactive Song Editor](interactive-editor/README.md) | Adds a mode to the song editor with all lyrics as text, next to the slides they make. |
 | [SongSync](songsync/README.md) | Keeps the song libraries of several computers in step, through a [server](songsync/server/README.md). |
+| [WPS Office](wps-office/README.md) | Shows presentations with WPS Office, on computers without PowerPoint. Windows only. |
 
 ## Install
 
@@ -26,8 +27,8 @@ Before changing anything, the installer backs up the song databases to
 *Settings > Advanced*, but not that of a portable OpenLP: give that with `/DATADIR="<folder>"`. To restore a backup,
 close OpenLP and copy its `songsync` and `songs` folders back over the ones in the data folder.
 
-For unattended installs, add `/VERYSILENT /COMPONENTS="songselect,interactiveeditor,songsync"` with the plugins to have;
-without `/COMPONENTS` the plugins already installed are updated.
+For unattended installs, add `/VERYSILENT /COMPONENTS="songselect,interactiveeditor,songsync,wpsoffice"` with the plugins to
+have; without `/COMPONENTS` the plugins already installed are updated.
 
 **macOS and Linux:** close OpenLP, download `OpenLP-Plugins-<version>.tar.gz` from this repository's Releases page, and
 run this in a terminal, in the folder it was downloaded to:
@@ -47,7 +48,7 @@ The backups are in `~/Library/Application Support/openlp/songsync-backups/` on m
 `--flatpak`. The OpenLP that Debian or Ubuntu comes with can be older than the 3.1.7 the plugins need.
 
 **By hand:** close OpenLP and copy the plugin's folder (`songselect/songselect`,
-`interactive-editor/interactiveeditor` or `songsync/songsync`) into OpenLP's community plugins folder:
+`interactive-editor/interactiveeditor`, `songsync/songsync` or `wps-office/wpsoffice`) into OpenLP's community plugins folder:
 
 | OS      | Folder                                                       |
 |---------|--------------------------------------------------------------|
@@ -74,15 +75,17 @@ Each plugin has its own tests, run from its folder:
 
 ```powershell
 $env:QT_QPA_PLATFORM='offscreen'
-foreach ($plugin in 'songselect', 'interactive-editor', 'songsync') { Push-Location $plugin; ..\.venv\Scripts\python -m pytest; Pop-Location }
+foreach ($plugin in 'songselect', 'interactive-editor', 'songsync', 'wps-office') { Push-Location $plugin; ..\.venv\Scripts\python -m pytest; Pop-Location }
 $env:QT_QPA_PLATFORM=$null
 .venv\Scripts\flake8
 ```
 
 With OpenLP closed:
 
-- `.venv\Scripts\python tests\openlp_session.py` starts a real OpenLP with all three plugins, in a temporary folder, and
+- `.venv\Scripts\python tests\openlp_session.py` starts a real OpenLP with the first three plugins, in a temporary folder, and
   imports a song. `interactive-editor\tests\openlp_session.py` does the same for editing one.
+- `.venv\Scripts\python wps-office\tests\openlp_session.py <presentation>` does so for showing a presentation with WPS
+  Office, which must be installed and closed. The show is on the screen for some seconds.
 - `pwsh installer\installer-test.ps1` checks the Windows installer in a temporary folder.
 - `bash installer/install-test.sh` does so for the macOS and Linux installer. It needs one of those, or WSL.
 

@@ -7,9 +7,9 @@ on:
   push:
     branches: [main]
     tags: ['v*']
-    paths: ['songselect/**', 'interactive-editor/**', 'songsync/**', 'installer/**', 'requirements-dev.txt', 'LICENSE', '.github/workflows/installer.yml']
+    paths: ['songselect/**', 'interactive-editor/**', 'songsync/**', 'wps-office/**', 'installer/**', 'requirements-dev.txt', 'LICENSE', '.github/workflows/installer.yml']
   pull_request:
-    paths: ['songselect/**', 'interactive-editor/**', 'songsync/**', 'installer/**', 'requirements-dev.txt', 'LICENSE', '.github/workflows/installer.yml']
+    paths: ['songselect/**', 'interactive-editor/**', 'songsync/**', 'wps-office/**', 'installer/**', 'requirements-dev.txt', 'LICENSE', '.github/workflows/installer.yml']
   workflow_dispatch:
 
 permissions:
@@ -134,9 +134,31 @@ jobs:
           done
           exit $failed
 
+  # The other plugins are the same on every system; this one is only for Windows
+  wps-office:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install OpenLP and the test dependencies
+        run: |
+          git clone --depth 1 --branch 3.1.7 https://gitlab.com/openlp/openlp.git .openlp
+          python -m pip install -r requirements-dev.txt
+
+      - name: Test the plugin
+        working-directory: wps-office
+        run: python -m pytest
+
   release:
     if: github.ref_type == 'tag'
-    needs: [windows, macos-linux, plugins]
+    needs: [windows, macos-linux, plugins, wps-office]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

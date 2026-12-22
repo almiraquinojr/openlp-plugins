@@ -39,6 +39,7 @@ $sources = [ordered]@{
     songselect        = "$repo\songselect\songselect"
     interactiveeditor = "$repo\interactive-editor\interactiveeditor"
     songsync          = "$repo\songsync\songsync"
+    wpsoffice         = "$repo\wps-office\wpsoffice"
 }
 $failures = 0
 
@@ -117,7 +118,7 @@ try {
 
     Write-Host 'First install, no OpenLP data yet'
     Invoke-Setup @($data)
-    Check (Test-Installed @('songselect', 'interactiveeditor', 'songsync')) 'all plugins are installed'
+    Check (Test-Installed @('songselect', 'interactiveeditor', 'songsync', 'wpsoffice')) 'all plugins are installed'
     Check ((Get-Backups).Count -eq 0) 'nothing to back up, no backup made'
     Check (Test-Path "$contrib\uninstall\unins000.exe") 'the uninstaller is outside the plugins folder'
 
@@ -125,8 +126,8 @@ try {
     Add-Leftovers 'songsync'
     Add-Leftovers 'interactiveeditor'
     New-FakeData $dataDir 'v1'
-    Invoke-Setup @($data, '/COMPONENTS="songselect,songsync"')
-    Check (Test-Installed @('songselect', 'songsync')) 'the plugin left out is removed, stale files are gone'
+    Invoke-Setup @($data, '/COMPONENTS="songselect,songsync,wpsoffice"')
+    Check (Test-Installed @('songselect', 'songsync', 'wpsoffice')) 'the plugin left out is removed, stale files are gone'
     Check ((Get-Content "$dataDir\songsync\songsync.sqlite" -Raw) -eq 'songsync db v1') 'the data folder is untouched'
     $backups = Get-Backups
     Check ($backups.Count -eq 1) 'one backup made'
@@ -148,12 +149,12 @@ try {
     Set-ItemProperty "HKCU:\$regKey" -Name 'data path' -Value $json
     Start-Sleep -Seconds 1   # backup folders are named to the second
     Invoke-Setup @()
-    Check (Test-Installed @('songselect', 'songsync')) 'the same plugins are installed'
+    Check (Test-Installed @('songselect', 'songsync', 'wpsoffice')) 'the same plugins are installed'
     Check ((Get-Content "$((Get-Backups)[-1].FullName)\songsync\songsync.sqlite" -Raw) -eq 'songsync db moved') `
         'backup taken from the moved data folder'
 
     Write-Host 'Uninstall'
-    foreach ($plugin in 'songselect', 'songsync') {
+    foreach ($plugin in 'songselect', 'songsync', 'wpsoffice') {
         New-Item -ItemType Directory -Force "$contrib\plugins\$plugin\lib\__pycache__" | Out-Null
         Set-Content "$contrib\plugins\$plugin\lib\__pycache__\x.pyc" 'bytecode'
     }

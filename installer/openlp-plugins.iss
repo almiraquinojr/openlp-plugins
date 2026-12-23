@@ -491,24 +491,32 @@ begin
   Result := not (WizardIsComponentSelected(Name) and IsNewerInstalled(Name));
 end;
 
-{ Shows the version a plugin will have, which is the installed one if that is newer }
-procedure ShowNewerVersion(const Name: String; Index: Integer);
-var
-  Caption: String;
+{ Makes a text name the version a plugin will have, which is the installed one if that is newer }
+procedure NameNewerVersion(const Name, Title: String; var Text: String);
 begin
-  if not IsNewerInstalled(Name) then
-    Exit;
-  Caption := WizardForm.ComponentsList.ItemCaption[Index];
-  StringChangeEx(Caption, ' ' + BundledVersion(Name) + ' ', ' ' + InstalledVersion(Name) + ' ', True);
-  WizardForm.ComponentsList.ItemCaption[Index] := Caption;
+  if IsNewerInstalled(Name) then
+    StringChangeEx(Text, Title + ' ' + BundledVersion(Name) + ' ', Title + ' ' + InstalledVersion(Name) + ' ', True);
+end;
+
+procedure NameNewerVersions(var Text: String);
+begin
+  NameNewerVersion('songselect', 'SongSelect in Your Browser', Text);
+  NameNewerVersion('interactiveeditor', 'Interactive Song Editor', Text);
+  NameNewerVersion('songsync', 'SongSync', Text);
+  NameNewerVersion('wpsoffice', 'WPS Office', Text);
 end;
 
 procedure InitializeWizard();
+var
+  I: Integer;
+  Caption: String;
 begin
-  ShowNewerVersion('songselect', 0);
-  ShowNewerVersion('interactiveeditor', 1);
-  ShowNewerVersion('songsync', 2);
-  ShowNewerVersion('wpsoffice', 3);
+  for I := 0 to WizardForm.ComponentsList.Items.Count - 1 do
+  begin
+    Caption := WizardForm.ComponentsList.ItemCaption[I];
+    NameNewerVersions(Caption);
+    WizardForm.ComponentsList.ItemCaption[I] := Caption;
+  end;
   { /COMPONENTS= is an explicit choice }
   if ExpandConstant('{param:COMPONENTS|-}') = '-' then
     TickInstalledPlugins();
@@ -534,6 +542,7 @@ var
   Removed, Kept: String;
 begin
   Result := MemoComponentsInfo;
+  NameNewerVersions(Result);
   Removed := RemovedPlugin('songselect', 'SongSelect in Your Browser') +
              RemovedPlugin('interactiveeditor', 'Interactive Song Editor') +
              RemovedPlugin('songsync', 'SongSync') +

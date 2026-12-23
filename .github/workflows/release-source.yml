@@ -1,0 +1,24 @@
+# Keeps main for releases: it only takes pull requests from this repository's develop branch.
+name: Release source
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited]   # edited: also when its base is changed to main
+
+permissions: {}
+
+jobs:
+  from-develop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check that this is develop
+        env:
+          SOURCE: ${{ github.event.pull_request.head.repo.full_name }}:${{ github.head_ref }}
+          EXPECTED: ${{ github.repository }}:develop
+        run: |
+          if [ "$SOURCE" != "$EXPECTED" ]; then
+            echo "::error::main only takes pull requests from develop. Change the base of this one to develop."
+            exit 1
+          fi

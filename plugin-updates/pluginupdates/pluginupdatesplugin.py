@@ -50,7 +50,7 @@ from .lib.updatesdialog import UpdatesDialog, is_busy, run_call
 
 log = logging.getLogger(__name__)
 
-__version__ = '0.1.0'
+__version__ = '0.1.1'
 
 # How long to leave OpenLP alone after it started, and between tries when another window is open, in milliseconds
 START_DELAY = 2000

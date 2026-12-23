@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# OpenLP Plugins - installer for macOS and Linux. The Windows one is openlp-plugins.iss; they do the same job.
+# OpenLP Toolbox - installer for macOS and Linux. The Windows one is openlp-toolbox.iss; they do the same job.
 #
 # It installs for the current user only, into the folder OpenLP 3.1.x loads community plugins from. Run it with --help
-# for its options. It runs from an unpacked OpenLP-Plugins.tar.gz (see build-tar.sh) or from the repository.
+# for its options. It runs from an unpacked OpenLP-Toolbox.tar.gz (see build-tar.sh) or from the repository.
 #
 # macOS has bash 3.2 and no Python: keep to what those have (no associative arrays, mapfile, ${x,,} or "${empty[@]}").
 
@@ -21,7 +21,7 @@ readonly BUILD_DATE
 
 usage() {
     cat <<USAGE
-OpenLP Plugins ($BUILD_DATE) - installs, updates and removes plugins for OpenLP 3.1.x
+OpenLP Toolbox ($BUILD_DATE) - installs, updates and removes plugins for OpenLP 3.1.x
 
 Usage: bash install.sh [options]
 
@@ -314,7 +314,7 @@ ask_osascript() {
     osascript - "$@" <<'SCRIPT'
 on run argv
     set {question, yes} to argv
-    display dialog question with title "OpenLP Plugins" buttons {"Cancel", yes} default button 2 cancel button 1
+    display dialog question with title "OpenLP Toolbox" buttons {"Cancel", yes} default button 2 cancel button 1
 end run
 SCRIPT
 }
@@ -344,9 +344,9 @@ confirm() {
         osascript)
             ask_osascript "$1" "$2" >/dev/null 2>&1
             ;;
-        zenity) zenity --question --no-markup --title='OpenLP Plugins' --text="$1" --ok-label="$2" \
+        zenity) zenity --question --no-markup --title='OpenLP Toolbox' --text="$1" --ok-label="$2" \
             --cancel-label='Cancel' 2>/dev/null ;;
-        kdialog) kdialog --title 'OpenLP Plugins' --yes-label "$2" --no-label 'Cancel' --yesno "$1" 2>/dev/null ;;
+        kdialog) kdialog --title 'OpenLP Toolbox' --yes-label "$2" --no-label 'Cancel' --yesno "$1" 2>/dev/null ;;
         *)
             printf '%s\n%s? [y/N] ' "$1" "$2"
             read -r answer || return 1
@@ -377,7 +377,7 @@ choose_plugins() {
                 if contains "$chosen" "$name"; then state=TRUE; fi
                 args+=("$state" "$name" "$(label_of "$name")")
             done
-            chosen=$(zenity --list --checklist --title='OpenLP Plugins' --text="$text" --width=640 --height=320 \
+            chosen=$(zenity --list --checklist --title='OpenLP Toolbox' --text="$text" --width=640 --height=320 \
                 --column='' --column='Id' --column='Plugin' --hide-column=2 --print-column=2 --separator=' ' \
                 "${args[@]}" 2>/dev/null) || return 1
             ;;
@@ -387,7 +387,7 @@ choose_plugins() {
                 if contains "$chosen" "$name"; then state=on; fi
                 args+=("$name" "$(label_of "$name")" "$state")
             done
-            answer=$(kdialog --title 'OpenLP Plugins' --separate-output --checklist "$text" "${args[@]}" 2>/dev/null) ||
+            answer=$(kdialog --title 'OpenLP Toolbox' --separate-output --checklist "$text" "${args[@]}" 2>/dev/null) ||
                 return 1
             chosen=$(printf '%s' "$answer" | tr '\n' ' ')
             ;;
@@ -457,7 +457,7 @@ back_up() {
     done
     rmdir "$backup/songsync" "$backup/songs" 2>/dev/null || true   # Only goes when empty
     cat >"$backup/README.txt" <<README || return 1
-Backup made by the OpenLP Plugins installer of $BUILD_DATE, before it changed the plugins.
+Backup made by the OpenLP Toolbox installer of $BUILD_DATE, before it changed the plugins.
 Data folder: $data
 
 To restore: close OpenLP, then copy the songsync and songs folders here over the ones in the data folder.
@@ -520,7 +520,7 @@ apply_choice() {
     if [ -n "${chosen// /}" ]; then wanted="$chosen $UPDATER"; fi
     mkdir -p "$contrib/plugins"
     # Copy everything first, so that a full disk does not leave half a plugin
-    staging=$(mktemp -d "$contrib/.openlp-plugins-new.XXXXXX")
+    staging=$(mktemp -d "$contrib/.openlp-toolbox-new.XXXXXX")
     trap 'rm -rf "${staging:?}"' EXIT
     for name in $wanted; do
         cp -R "$(source_of "$name")" "$staging/$name"
@@ -616,7 +616,7 @@ main() {
     case $(uname -s) in
         Darwin) os=macos ;;
         Linux) os=linux ;;
-        *) die 'this installer is for macOS and Linux. On Windows, use OpenLP-Plugins-Setup.' ;;
+        *) die 'this installer is for macOS and Linux. On Windows, use OpenLP-Toolbox-Setup.' ;;
     esac
     if $use_flatpak && [ "$os" != linux ]; then die '--flatpak is for Linux.'; fi
     # It would install for root, or leave files the user cannot change

@@ -1,7 +1,7 @@
-# OpenLP plugins
+# OpenLP Toolbox
 
-Community plugins for OpenLP 3.1.x. They install next to an official OpenLP build: nothing in OpenLP is modified or
-rebuilt.
+Community plugins for OpenLP 3.1.x, not made by the OpenLP team. They install next to an official OpenLP build: nothing
+in OpenLP is modified or rebuilt. This project was called *OpenLP Plugins* before.
 
 | Plugin | What it does |
 |--------|--------------|
@@ -17,7 +17,7 @@ rebuilt.
 
 OpenLP **3.1.7 or a later 3.1.x** is needed, with the Songs plugin enabled (for Interactive Editor, Songs or Custom Slides).
 
-**Windows:** close OpenLP, download and run [OpenLP-Plugins-Setup.exe](https://github.com/almiraquinojr/openlp-plugins/releases/latest/download/OpenLP-Plugins-Setup.exe)
+**Windows:** close OpenLP, download and run [OpenLP-Toolbox-Setup.exe](https://github.com/almiraquinojr/openlp-toolbox/releases/latest/download/OpenLP-Toolbox-Setup.exe)
 and tick the plugins you want. It needs no administrator rights. Windows may show *Windows protected your PC*, because the installer
 is not code-signed: choose *More info* > *Run anyway*.
 
@@ -37,10 +37,10 @@ have; without `/COMPONENTS` the plugins already installed are updated.
 in, and replaces an earlier download there:
 
 ```sh
-curl -fLO https://github.com/almiraquinojr/openlp-plugins/releases/latest/download/OpenLP-Plugins.tar.gz
-rm -rf OpenLP-Plugins
-tar -xzf OpenLP-Plugins.tar.gz
-bash OpenLP-Plugins/install.sh
+curl -fLO https://github.com/almiraquinojr/openlp-toolbox/releases/latest/download/OpenLP-Toolbox.tar.gz
+rm -rf OpenLP-Toolbox
+tar -xzf OpenLP-Toolbox.tar.gz
+bash OpenLP-Toolbox/install.sh
 ```
 
 It asks which plugins you want, and does the same as the Windows installer: run it again to change your choice. Do not use `sudo`. `install.sh --uninstall` removes the plugins, `--show` shows the folders it
@@ -103,7 +103,7 @@ With OpenLP closed:
 - `.venv\Scripts\python installer\release_info_test.py` checks when a release is made.
 
 To build the Windows installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php)
-(`winget install JRSoftware.InnoSetup`) and run `ISCC installer\openlp-plugins.iss`, which writes it to `dist\`.
+(`winget install JRSoftware.InnoSetup`) and run `ISCC installer\openlp-toolbox.iss`, which writes it to `dist\`.
 `bash installer/build-tar.sh` builds the archive for macOS and Linux there.
 
 ### Releasing

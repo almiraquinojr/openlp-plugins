@@ -48,7 +48,7 @@ from packaging.version import InvalidVersion, Version
 log = logging.getLogger(__name__)
 
 # The environment variable is for trying out a release from another server
-RELEASES_URL = os.environ.get('OPENLP_PLUGINS_RELEASES_URL', 'https://github.com/almiraquinojr/openlp-plugins/releases')
+RELEASES_URL = os.environ.get('OPENLP_TOOLBOX_RELEASES_URL', 'https://github.com/almiraquinojr/openlp-toolbox/releases')
 TIMEOUT = 10
 MAX_BACKUPS = 5
 VERSION_LINE = re.compile(r"^__version__ = '([^']*)'", re.MULTILINE)
@@ -135,7 +135,7 @@ class Updater:
     def _get(self, path):
         try:
             response = requests.get(f'{RELEASES_URL}/{path}', proxies=self.proxies, timeout=TIMEOUT,
-                                    headers={'User-Agent': 'OpenLP-Plugins'})
+                                    headers={'User-Agent': 'OpenLP-Toolbox'})
             response.raise_for_status()
         except requests.RequestException as error:
             log.warning('Could not get %s: %s', path, error)

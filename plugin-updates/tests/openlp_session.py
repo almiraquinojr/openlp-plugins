@@ -202,7 +202,7 @@ def deliver(sandbox, command):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     env = dict(os.environ, SESSION_SANDBOX=str(sandbox), APPDATA=str(sandbox / 'home'),
                LOCALAPPDATA=str(sandbox / 'home'), NO_PROXY='127.0.0.1',
-               OPENLP_PLUGINS_RELEASES_URL=f'http://127.0.0.1:{server.server_port}/releases')
+               OPENLP_TOOLBOX_RELEASES_URL=f'http://127.0.0.1:{server.server_port}/releases')
     installed = contrib / 'plugins' / 'songselect'
     old_version = version_of(installed)
 

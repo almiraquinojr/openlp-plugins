@@ -5,7 +5,7 @@
 .DESCRIPTION
     Everything happens in a temporary folder: OpenLP's plugins (/DIR), its data folder (/DATADIR), the backups
     (/BACKUPDIR) and the registry key the data path is read from (/OPENLPREGKEY, under
-    HKCU\Software\OpenLPPluginsInstallerTest). The test build has its own IDs, also for the old separate installers it
+    HKCU\Software\OpenLPToolboxInstallerTest). The test build has its own IDs, also for the old separate installers it
     takes over from, so it never touches a real install, OpenLP's data or OpenLP's settings. OpenLP must not be running.
 
 .EXAMPLE
@@ -26,12 +26,12 @@ if (-not $Iscc) {
     if (-not $Iscc) { throw 'ISCC.exe (Inno Setup 6) not found. Install it, or pass -Iscc <path>.' }
 }
 
-$sandbox = Join-Path ([IO.Path]::GetTempPath()) "openlp-plugins-installer-test-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+$sandbox = Join-Path ([IO.Path]::GetTempPath()) "openlp-toolbox-installer-test-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
 $contrib = Join-Path $sandbox 'contrib'
 $dataDir = Join-Path $sandbox 'data'
 $movedDataDir = Join-Path $sandbox 'Música da igreja\OpenLP'   # non-ASCII and a space: escaped in OpenLP's JSON
 $backupDir = Join-Path $sandbox 'backups'
-$regKey = 'Software\OpenLPPluginsInstallerTest\advanced'
+$regKey = 'Software\OpenLPToolboxInstallerTest\advanced'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $appId = '{3E9A5D17-0C42-4B86-A1F3-7D2E8C6B9054}'
 $oldIds = @{ songsync = '{91B7D3E0-5A6C-4F28-8D14-C0E2A7F6B385}'; interactiveeditor = '{C84F2A6D-7B19-4E53-90AE-15D8B3E7F062}' }
@@ -122,7 +122,7 @@ try {
     New-Item -ItemType Directory -Force $sandbox | Out-Null
     Write-Host "Building a test installer in $sandbox"
     & $Iscc /Q "/O$sandbox" '/FSetup-test' "/DAppId={$appId" "/DOldSongSyncId=$($oldIds.songsync)" `
-        "/DOldEditorId=$($oldIds.interactiveeditor)" "$repo\installer\openlp-plugins.iss"
+        "/DOldEditorId=$($oldIds.interactiveeditor)" "$repo\installer\openlp-toolbox.iss"
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
     $setup = Join-Path $sandbox 'Setup-test.exe'
     $data = "/DATADIR=`"$dataDir`""
@@ -228,7 +228,7 @@ try {
     Check (-not (Get-ChildItem $contrib -Recurse -File)) 'uninstalling leaves no files behind'
 }
 finally {
-    Remove-Item -Recurse -Force 'HKCU:\Software\OpenLPPluginsInstallerTest' -ErrorAction SilentlyContinue
+    Remove-Item -Recurse -Force 'HKCU:\Software\OpenLPToolboxInstallerTest' -ErrorAction SilentlyContinue
     foreach ($id in @($appId) + $oldIds.Values) {
         Remove-Item -Recurse -Force -LiteralPath "$uninstallKey\${id}_is1" -ErrorAction SilentlyContinue
     }

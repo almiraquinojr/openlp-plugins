@@ -9,7 +9,7 @@
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-sandbox=$(mktemp -d "${TMPDIR:-/tmp}/openlp-plugins-installer-test.XXXXXX")
+sandbox=$(mktemp -d "${TMPDIR:-/tmp}/openlp-toolbox-installer-test.XXXXXX")
 sandbox=$(cd "$sandbox" && pwd -P)
 failures=0
 openlp_pid=''
@@ -45,7 +45,7 @@ mkdir -p "$sandbox/settings"
 
 archive=$(BUILD_DATE=2026.12.23.1 bash "$repo/installer/build-tar.sh" "$sandbox/dist")
 tar -C "$sandbox" -xzf "$archive"
-setup="$sandbox/OpenLP-Plugins/install.sh"
+setup="$sandbox/OpenLP-Toolbox/install.sh"
 
 # Runs the installer without a terminal. Leaves its output in $output and its exit code in $code.
 run() {
@@ -142,8 +142,8 @@ check 'it succeeds' same "$code" 0
 check 'all plugins are installed' has_exactly songselect interactiveeditor songsync serviceautomation tweaks
 check 'nothing to back up, no backup made' same "$(backup_count)" 0
 
-check 'it knows its build date' holds "$("$BASH" "$setup" --help)" 'OpenLP Plugins (2026.12.23.1)'
-check 'it also runs from the repository' holds "$("$BASH" "$repo/installer/install.sh" --help)" 'OpenLP Plugins (the repo'
+check 'it knows its build date' holds "$("$BASH" "$setup" --help)" 'OpenLP Toolbox (2026.12.23.1)'
+check 'it also runs from the repository' holds "$("$BASH" "$repo/installer/install.sh" --help)" 'OpenLP Toolbox (the repo'
 
 echo 'Newer and older plugins'
 songsync_file=$contrib/plugins/songsync/songsyncplugin.py

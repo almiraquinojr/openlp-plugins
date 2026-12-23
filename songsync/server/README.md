@@ -139,7 +139,7 @@ server's port 8080 is not published, so nothing on the internet can reach it ove
    ```bash
    sudo apt update && sudo apt install -y docker.io docker-compose-v2 git
    sudo usermod -aG docker $USER && newgrp docker
-   git clone https://github.com/almiraquinojr/openlp-plugins.git
+   git clone --branch main https://github.com/almiraquinojr/openlp-plugins.git
    cd openlp-plugins/songsync/server
    ```
 

@@ -1,4 +1,2 @@
 # Shell scripts run on Linux: keep LF line endings on every checkout.
 *.sh text eol=lf
-# Read by a shell script too
-installer/VERSION text eol=lf

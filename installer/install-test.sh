@@ -43,9 +43,9 @@ contrib=$data/contrib
 settings=$sandbox/settings/OpenLP.plist   # The same name for both: "defaults" wants a .plist
 mkdir -p "$sandbox/settings"
 
-archive=$(bash "$repo/installer/build-tar.sh" "$sandbox/dist")
+archive=$(BUILD_DATE=2026.12.23.1 bash "$repo/installer/build-tar.sh" "$sandbox/dist")
 tar -C "$sandbox" -xzf "$archive"
-setup="$sandbox/OpenLP-Plugins-$(cat "$repo/installer/VERSION")/install.sh"
+setup="$sandbox/OpenLP-Plugins/install.sh"
 
 # Runs the installer without a terminal. Leaves its output in $output and its exit code in $code.
 run() {
@@ -137,6 +137,34 @@ run --unattended
 check 'it succeeds' same "$code" 0
 check 'all plugins are installed' has_exactly songselect interactiveeditor songsync
 check 'nothing to back up, no backup made' same "$(backup_count)" 0
+
+check 'it knows its build date' holds "$("$BASH" "$setup" --help)" 'OpenLP Plugins (2026.12.23.1)'
+check 'it also runs from the repository' holds "$("$BASH" "$repo/installer/install.sh" --help)" 'OpenLP Plugins (the repo'
+
+echo 'Newer and older plugins'
+songsync_file=$contrib/plugins/songsync/songsyncplugin.py
+songsync_version=$(sed -n "s/^__version__ = '\(.*\)'.*/\1/p" "$songsync_file")
+set_version() {
+    sed "s/^__version__ = .*/__version__ = '$1'/" "$songsync_file" >"$sandbox/plugin.py"
+    cp "$sandbox/plugin.py" "$songsync_file"
+}
+for version in 99.0.0 "$songsync_version.1" "${songsync_version%.*}.100"; do
+    set_version "$version"
+    run --unattended
+    check "$version is newer and kept" grep -qx "__version__ = '$version'" "$songsync_file"
+    check 'it says so' holds "$output" "Kept: SongSync $version"
+done
+run_in_terminal $'q\n'
+check 'the list shows the newer version' holds "$output" "SongSync ${songsync_version%.*}.100 -"
+for version in 0.0.99 "$songsync_version" nonsense; do
+    set_version "$version"
+    run --unattended
+    check "$version is replaced" has_exactly songselect interactiveeditor songsync
+done
+set_version 99.0.0
+run --plugins songselect,interactiveeditor
+check 'a newer one can still be removed' has_exactly songselect interactiveeditor
+run --plugins songselect,interactiveeditor,songsync
 
 echo 'Choosing plugins'
 add_leftovers songsync

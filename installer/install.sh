@@ -2,7 +2,7 @@
 # OpenLP Plugins - installer for macOS and Linux. The Windows one is openlp-plugins.iss; they do the same job.
 #
 # It installs for the current user only, into the folder OpenLP 3.1.x loads community plugins from. Run it with --help
-# for its options. It runs from an unpacked OpenLP-Plugins-<version>.tar.gz (see build-tar.sh) or from the repository.
+# for its options. It runs from an unpacked OpenLP-Plugins.tar.gz (see build-tar.sh) or from the repository.
 #
 # macOS has bash 3.2 and no Python: keep to what those have (no associative arrays, mapfile, ${x,,} or "${empty[@]}").
 
@@ -13,12 +13,13 @@ readonly PLUGINS='songselect interactiveeditor songsync'
 readonly MAX_BACKUPS=5
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 readonly HERE
-VERSION=$(cat "$HERE/VERSION")
-readonly VERSION
+# When the archive was built; the repository has no such file
+BUILD_DATE=$(cat "$HERE/BUILD_DATE" 2>/dev/null || echo 'the repository')
+readonly BUILD_DATE
 
 usage() {
     cat <<USAGE
-OpenLP Plugins $VERSION - installs, updates and removes plugins for OpenLP 3.1.x
+OpenLP Plugins ($BUILD_DATE) - installs, updates and removes plugins for OpenLP 3.1.x
 
 Usage: bash install.sh [options]
 
@@ -76,9 +77,39 @@ source_of() {
 # The version in a plugin's folder
 version_in() { sed -n "s/^__version__ = '\(.*\)'.*/\1/p" "$1/$2plugin.py"; }
 
-label_of() { echo "$(title_of "$1") $(version_in "$(source_of "$1")" "$1") - $(summary_of "$1")"; }
-
 is_installed() { [ -f "$contrib/plugins/$1/$1plugin.py" ]; }
+
+# is_newer VERSION OTHER: a version that is not just numbers and dots is not newer
+is_newer() {
+    local version=$1. other=$2. number other_number
+    if ! [[ $version$other =~ ^([0-9]+\.)+$ ]]; then return 1; fi
+    while [ -n "$version$other" ]; do
+        number=${version%%.*}
+        other_number=${other%%.*}
+        version=${version#*.}
+        other=${other#*.}
+        # 10#: a leading zero does not make it octal
+        if [ $((10#${number:-0})) -ne $((10#${other_number:-0})) ]; then
+            [ $((10#${number:-0})) -gt $((10#${other_number:-0})) ]
+            return
+        fi
+    done
+    return 1
+}
+
+# Whether the installed plugin is newer than the one here
+is_newer_installed() {
+    is_installed "$1" &&
+        is_newer "$(version_in "$contrib/plugins/$1" "$1")" "$(version_in "$(source_of "$1")" "$1")"
+}
+
+# With the version the plugin will have, which is the installed one if that is newer
+label_of() {
+    local folder
+    folder=$(source_of "$1")
+    if is_newer_installed "$1"; then folder=$contrib/plugins/$1; fi
+    echo "$(title_of "$1") $(version_in "$folder" "$1") - $(summary_of "$1")"
+}
 
 installed_plugins() {
     local name found=''
@@ -416,7 +447,7 @@ back_up() {
     done
     rmdir "$backup/songsync" "$backup/songs" 2>/dev/null || true   # Only goes when empty
     cat >"$backup/README.txt" <<README || return 1
-Backup made by the OpenLP Plugins installer before installing version $VERSION.
+Backup made by the OpenLP Plugins installer of $BUILD_DATE, before it changed the plugins.
 Data folder: $data
 
 To restore: close OpenLP, then copy the songsync and songs folders here over the ones in the data folder.
@@ -486,7 +517,9 @@ apply_choice() {
         find "$staging/$name" \( -name '*.pyc' -o -name .DS_Store -o -name '._*' \) -exec rm -f {} +
     done
     for name in $PLUGINS; do
-        if contains "$chosen" "$name"; then
+        if contains "$chosen" "$name" && is_newer_installed "$name"; then
+            say "Kept: $(title_of "$name") $(version_in "$contrib/plugins/$name" "$name"), newer than in this installer"
+        elif contains "$chosen" "$name"; then
             install_plugin "$name"
             say "Installed: $(title_of "$name") $(version_in "$contrib/plugins/$name" "$name")"
         elif is_installed "$name"; then

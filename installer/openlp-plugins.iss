@@ -1,8 +1,8 @@
 ; OpenLP Plugins - Windows installer (Inno Setup 6) for the plugins in this repository.
 ;
 ; Build from the repository root:   ISCC installer\openlp-plugins.iss
-; The installer has its own version, in the VERSION file it shares with install.sh, the macOS and Linux installer.
-; The plugins' versions are read from their code.
+; The installer has no version of its own, only the date it was built. The environment variable BUILD_DATE sets another
+; one, such as 2026.12.23.1 for a second release on a day. The plugins' versions are read from their code.
 ;
 ; The installer:
 ;   * installs for the current user only (no administrator rights), into the folder OpenLP 3.1.x loads community
@@ -12,7 +12,8 @@
 ;   * waits for OpenLP to be closed;
 ;   * before copying anything, backs up SongSync's database (<data folder>\songsync\) and OpenLP's song library
 ;     (<data folder>\songs\songs.sqlite) to %APPDATA%\openlp\songsync-backups\<date-time>\, keeping the newest few;
-;   * replaces each plugin's code as a whole, so files dropped by a newer version do not linger;
+;   * replaces each plugin's code as a whole, so files dropped by a newer version do not linger. A plugin that is
+;     already newer than the one in the installer is kept as it is;
 ;   * takes over from the separate SongSync and Interactive Song Editor installers: their entries in Installed apps
 ;     are removed, as uninstalling through them would remove a plugin this installer manages.
 ; The uninstaller removes the plugins only. It never touches the databases, the settings or the backups.
@@ -27,12 +28,10 @@
 ;                            Software\OpenLP\OpenLP\advanced. For installer-test.ps1.
 
 #define AppName "OpenLP Plugins"
-#define VersionFile FileOpen(AddBackslash(SourcePath) + "VERSION")
-#if !VersionFile
-  #error Cannot open the VERSION file
+#define BuildDate GetEnv("BUILD_DATE")
+#if BuildDate == ""
+  #define BuildDate GetDateTimeString('yyyy/mm/dd', '.', ':')
 #endif
-#define AppVersion Trim(FileRead(VersionFile))
-#expr FileClose(VersionFile)
 ; installer-test.ps1 builds with its own IDs, so its test installs never replace a real install's entry in
 ; Installed apps.
 #ifndef AppId
@@ -90,8 +89,8 @@
 [Setup]
 AppId={#AppId}
 AppName={#AppName}
-AppVersion={#AppVersion}
-AppVerName={#AppName} {#AppVersion}
+AppVersion={#BuildDate}
+AppVerName={#AppName}
 DefaultDirName={userappdata}\openlp\data\contrib
 UninstallFilesDir={app}\uninstall
 DisableDirPage=yes
@@ -104,13 +103,13 @@ UsePreviousSetupType=no
 Uninstallable=yes
 UninstallDisplayName={#AppName}
 OutputDir=..\dist
-OutputBaseFilename=OpenLP-Plugins-Setup-{#AppVersion}
+OutputBaseFilename=OpenLP-Plugins-Setup
 LicenseFile=..\LICENSE
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 SetupLogging=yes
-VersionInfoVersion={#AppVersion}
+VersionInfoVersion={#BuildDate}
 
 [Messages]
 WizardSelectComponents=Choose Plugins
@@ -129,43 +128,44 @@ Name: "songsync"; Description: "SongSync {#SongSyncVersion} - keep songs the sam
 Name: "wpsoffice"; Description: "WPS Office {#WpsOfficeVersion} - show presentations with WPS Office"; Types: custom
 
 [InstallDelete]
-; The code is replaced as a whole when a plugin is updated, and removed when it was unticked.
+; The code is replaced as a whole when a plugin is updated, and removed when it was unticked. A newer one is kept.
+Type: files; Name: "{app}\plugins\songselect\*.py"; Check: RemovesCode('songselect')
+Type: filesandordirs; Name: "{app}\plugins\songselect\lib"; Check: RemovesCode('songselect')
+Type: filesandordirs; Name: "{app}\plugins\songselect\__pycache__"; Check: RemovesCode('songselect')
+Type: files; Name: "{app}\plugins\interactiveeditor\*.py"; Check: RemovesCode('interactiveeditor')
+Type: filesandordirs; Name: "{app}\plugins\interactiveeditor\lib"; Check: RemovesCode('interactiveeditor')
+Type: filesandordirs; Name: "{app}\plugins\interactiveeditor\__pycache__"; Check: RemovesCode('interactiveeditor')
+Type: files; Name: "{app}\plugins\songsync\*.py"; Check: RemovesCode('songsync')
+Type: filesandordirs; Name: "{app}\plugins\songsync\lib"; Check: RemovesCode('songsync')
+Type: filesandordirs; Name: "{app}\plugins\songsync\__pycache__"; Check: RemovesCode('songsync')
+Type: files; Name: "{app}\plugins\wpsoffice\*.py"; Check: RemovesCode('wpsoffice')
+Type: filesandordirs; Name: "{app}\plugins\wpsoffice\lib"; Check: RemovesCode('wpsoffice')
+Type: filesandordirs; Name: "{app}\plugins\wpsoffice\__pycache__"; Check: RemovesCode('wpsoffice')
+
+[Files]
+Source: "{#SongSelectSource}\*"; DestDir: "{app}\plugins\songselect"; Components: songselect; Check: RemovesCode('songselect'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
+Source: "{#EditorSource}\*"; DestDir: "{app}\plugins\interactiveeditor"; Components: interactiveeditor; Check: RemovesCode('interactiveeditor'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
+Source: "{#SongSyncSource}\*"; DestDir: "{app}\plugins\songsync"; Components: songsync; Check: RemovesCode('songsync'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
+Source: "{#WpsOfficeSource}\*"; DestDir: "{app}\plugins\wpsoffice"; Components: wpsoffice; Check: RemovesCode('wpsoffice'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
+
+[UninstallDelete]
+; Everything a plugin has, not only what this installer put there: also byte code OpenLP's Python wrote, and the files
+; of a newer version that came another way.
 Type: files; Name: "{app}\plugins\songselect\*.py"
 Type: filesandordirs; Name: "{app}\plugins\songselect\lib"
 Type: filesandordirs; Name: "{app}\plugins\songselect\__pycache__"
+Type: dirifempty; Name: "{app}\plugins\songselect"
 Type: files; Name: "{app}\plugins\interactiveeditor\*.py"
 Type: filesandordirs; Name: "{app}\plugins\interactiveeditor\lib"
 Type: filesandordirs; Name: "{app}\plugins\interactiveeditor\__pycache__"
+Type: dirifempty; Name: "{app}\plugins\interactiveeditor"
 Type: files; Name: "{app}\plugins\songsync\*.py"
 Type: filesandordirs; Name: "{app}\plugins\songsync\lib"
 Type: filesandordirs; Name: "{app}\plugins\songsync\__pycache__"
+Type: dirifempty; Name: "{app}\plugins\songsync"
 Type: files; Name: "{app}\plugins\wpsoffice\*.py"
 Type: filesandordirs; Name: "{app}\plugins\wpsoffice\lib"
 Type: filesandordirs; Name: "{app}\plugins\wpsoffice\__pycache__"
-
-[Files]
-Source: "{#SongSelectSource}\*"; DestDir: "{app}\plugins\songselect"; Components: songselect; Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
-Source: "{#EditorSource}\*"; DestDir: "{app}\plugins\interactiveeditor"; Components: interactiveeditor; Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
-Source: "{#SongSyncSource}\*"; DestDir: "{app}\plugins\songsync"; Components: songsync; Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
-Source: "{#WpsOfficeSource}\*"; DestDir: "{app}\plugins\wpsoffice"; Components: wpsoffice; Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
-
-[UninstallDelete]
-; Byte code OpenLP's Python wrote while the plugins were in use.
-Type: filesandordirs; Name: "{app}\plugins\songselect\__pycache__"
-Type: filesandordirs; Name: "{app}\plugins\songselect\lib\__pycache__"
-Type: dirifempty; Name: "{app}\plugins\songselect\lib"
-Type: dirifempty; Name: "{app}\plugins\songselect"
-Type: filesandordirs; Name: "{app}\plugins\interactiveeditor\__pycache__"
-Type: filesandordirs; Name: "{app}\plugins\interactiveeditor\lib\__pycache__"
-Type: dirifempty; Name: "{app}\plugins\interactiveeditor\lib"
-Type: dirifempty; Name: "{app}\plugins\interactiveeditor"
-Type: filesandordirs; Name: "{app}\plugins\songsync\__pycache__"
-Type: filesandordirs; Name: "{app}\plugins\songsync\lib\__pycache__"
-Type: dirifempty; Name: "{app}\plugins\songsync\lib"
-Type: dirifempty; Name: "{app}\plugins\songsync"
-Type: filesandordirs; Name: "{app}\plugins\wpsoffice\__pycache__"
-Type: filesandordirs; Name: "{app}\plugins\wpsoffice\lib\__pycache__"
-Type: dirifempty; Name: "{app}\plugins\wpsoffice\lib"
 Type: dirifempty; Name: "{app}\plugins\wpsoffice"
 
 [Code]
@@ -359,7 +359,7 @@ begin
   Copied := CopyMatching(AddBackslash(DataFolder) + 'songsync', '*', AddBackslash(Target) + 'songsync');
   Copied := Copied + CopyMatching(AddBackslash(DataFolder) + 'songs', 'songs.sqlite*', AddBackslash(Target) + 'songs');
   SaveStringToFile(AddBackslash(Target) + 'README.txt',
-    'Backup made by the OpenLP Plugins installer before installing version {#AppVersion}.' + #13#10 +
+    'Backup made by the OpenLP Plugins installer of {#BuildDate}, before it changed the plugins.' + #13#10 +
     'Data folder: ' + DataFolder + #13#10 + #13#10 +
     'To restore: close OpenLP, then copy the songsync and songs folders here over the ones in the data folder.' + #13#10,
     False);
@@ -448,8 +448,67 @@ begin
       WizardSelectComponents('!' + Names[I]);
 end;
 
+{ The version of the installed plugin, or '' }
+function InstalledVersion(const Name: String): String;
+var
+  Lines: TArrayOfString;
+  I: Integer;
+begin
+  Result := '';
+  if not LoadStringsFromFile(AddBackslash(WizardDirValue) + 'plugins\' + Name + '\' + Name + 'plugin.py', Lines) then
+    Exit;
+  for I := 0 to GetArrayLength(Lines) - 1 do
+    if Pos('__version__ = ''', Lines[I]) = 1 then
+    begin
+      Result := Copy(Lines[I], 16, Length(Lines[I]));
+      Result := Copy(Result, 1, Pos('''', Result) - 1);
+      Exit;
+    end;
+end;
+
+function BundledVersion(const Name: String): String;
+begin
+  case Name of
+    'songselect': Result := '{#SongSelectVersion}';
+    'interactiveeditor': Result := '{#EditorVersion}';
+    'songsync': Result := '{#SongSyncVersion}';
+    'wpsoffice': Result := '{#WpsOfficeVersion}';
+  end;
+end;
+
+{ Whether the installed plugin is newer than the one in this installer. A version that cannot be read is not. }
+function IsNewerInstalled(const Name: String): Boolean;
+var
+  Installed, Bundled: Int64;
+begin
+  Result := StrToVersion(InstalledVersion(Name), Installed) and StrToVersion(BundledVersion(Name), Bundled) and
+            (ComparePackedVersion(Installed, Bundled) > 0);
+end;
+
+{ Whether to remove the installed code: to replace it, or because the plugin was unticked }
+function RemovesCode(Name: String): Boolean;
+begin
+  Result := not (WizardIsComponentSelected(Name) and IsNewerInstalled(Name));
+end;
+
+{ Shows the version a plugin will have, which is the installed one if that is newer }
+procedure ShowNewerVersion(const Name: String; Index: Integer);
+var
+  Caption: String;
+begin
+  if not IsNewerInstalled(Name) then
+    Exit;
+  Caption := WizardForm.ComponentsList.ItemCaption[Index];
+  StringChangeEx(Caption, ' ' + BundledVersion(Name) + ' ', ' ' + InstalledVersion(Name) + ' ', True);
+  WizardForm.ComponentsList.ItemCaption[Index] := Caption;
+end;
+
 procedure InitializeWizard();
 begin
+  ShowNewerVersion('songselect', 0);
+  ShowNewerVersion('interactiveeditor', 1);
+  ShowNewerVersion('songsync', 2);
+  ShowNewerVersion('wpsoffice', 3);
   { /COMPONENTS= is an explicit choice }
   if ExpandConstant('{param:COMPONENTS|-}') = '-' then
     TickInstalledPlugins();
@@ -462,10 +521,17 @@ begin
     Result := '      ' + Title + #13#10;
 end;
 
+function KeptPlugin(const Name, Title: String): String;
+begin
+  Result := '';
+  if WizardIsComponentSelected(Name) and IsNewerInstalled(Name) then
+    Result := '      ' + Title + ' ' + InstalledVersion(Name) + #13#10;
+end;
+
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo,
   MemoGroupInfo, MemoTasksInfo: String): String;
 var
-  Removed: String;
+  Removed, Kept: String;
 begin
   Result := MemoComponentsInfo;
   Removed := RemovedPlugin('songselect', 'SongSelect in Your Browser') +
@@ -474,6 +540,12 @@ begin
              RemovedPlugin('wpsoffice', 'WPS Office');
   if Removed <> '' then
     Result := Result + NewLine + NewLine + 'Will be removed:' + NewLine + Removed;
+  Kept := KeptPlugin('songselect', 'SongSelect in Your Browser') +
+          KeptPlugin('interactiveeditor', 'Interactive Song Editor') +
+          KeptPlugin('songsync', 'SongSync') +
+          KeptPlugin('wpsoffice', 'WPS Office');
+  if Kept <> '' then
+    Result := Result + NewLine + NewLine + 'Already newer than in this installer, and kept:' + NewLine + Kept;
 end;
 
 { ---- The separate installers ---------------------------------------------------------------------- }

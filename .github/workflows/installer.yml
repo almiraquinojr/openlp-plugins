@@ -8,7 +8,7 @@ name: Installers
 on:
   push:
     branches: [main]
-    paths: ['songselect/**', 'interactive-editor/**', 'songsync/**', 'wps-office/**', 'plugin-updates/**', 'installer/**', 'requirements-dev.txt', 'LICENSE', '.github/workflows/installer.yml']
+    paths: ['songselect/**', 'interactive-editor/**', 'songsync/**', 'wps-office/**', 'tweaks/**', 'plugin-updates/**', 'installer/**', 'requirements-dev.txt', 'LICENSE', '.github/workflows/installer.yml']
   pull_request:   # Always, also for other files: the branches only take pull requests that passed
   workflow_dispatch:
     inputs:
@@ -148,7 +148,7 @@ jobs:
       - name: Test the plugins
         run: |
           failed=0
-          for plugin in songselect interactive-editor songsync plugin-updates; do
+          for plugin in songselect interactive-editor songsync tweaks plugin-updates; do
             (cd "$plugin" && python -m pytest) || failed=1
           done
           exit $failed

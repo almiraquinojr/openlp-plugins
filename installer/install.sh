@@ -9,7 +9,7 @@
 [ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"
 set -euo pipefail
 
-readonly PLUGINS='songselect interactiveeditor songsync'
+readonly PLUGINS='songselect interactiveeditor songsync tweaks'
 # Comes with any choice: it offers updates of the plugins in OpenLP
 readonly UPDATER=pluginupdates
 readonly MAX_BACKUPS=5
@@ -53,6 +53,7 @@ title_of() {
         songselect) echo 'SongSelect in Your Browser' ;;
         interactiveeditor) echo 'Interactive Song Editor' ;;
         songsync) echo 'SongSync' ;;
+        tweaks) echo 'Tweaks' ;;
         "$UPDATER") echo 'Plugin Updates' ;;
     esac
 }
@@ -62,6 +63,7 @@ summary_of() {
         songselect) echo 'import songs from CCLI SongSelect' ;;
         interactiveeditor) echo 'edit lyrics next to their slides' ;;
         songsync) echo 'keep songs the same on several computers' ;;
+        tweaks) echo 'small corrections of OpenLP, to choose from' ;;
     esac
 }
 
@@ -74,6 +76,7 @@ source_of() {
         songselect) echo "$HERE/../songselect/songselect" ;;
         interactiveeditor) echo "$HERE/../interactive-editor/interactiveeditor" ;;
         songsync) echo "$HERE/../songsync/songsync" ;;
+        tweaks) echo "$HERE/../tweaks/tweaks" ;;
         "$UPDATER") echo "$HERE/../plugin-updates/pluginupdates" ;;
     esac
 }
@@ -564,6 +567,7 @@ show_next_steps() {
         say '- SongSync, the first time: set it to Active in Settings > Manage Plugins, then enter the server in'
         say '  Settings > Configure OpenLP > SongSync.'
     fi
+    if contains "$chosen" tweaks; then say '- Tweaks: choose them in Settings > Configure OpenLP > Tweaks.'; fi
 }
 
 # ---- Main -------------------------------------------------------------------------------------------------------

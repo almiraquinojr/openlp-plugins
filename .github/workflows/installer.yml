@@ -1,5 +1,6 @@
 # Tests the plugins on Linux, and tests and builds the installers: installer/openlp-plugins.iss for Windows and
 # installer/install.sh for macOS and Linux. Nothing runs on macOS here: test there by hand.
+# Changes are collected on develop, and released by merging that into main.
 # On main it also publishes a GitHub Release with both attached, when a plugin's version was raised since the last one.
 # To release a change of the installers alone, run it by hand on main with "release" ticked.
 name: Installers
@@ -8,8 +9,7 @@ on:
   push:
     branches: [main]
     paths: ['songselect/**', 'interactive-editor/**', 'songsync/**', 'wps-office/**', 'plugin-updates/**', 'installer/**', 'requirements-dev.txt', 'LICENSE', '.github/workflows/installer.yml']
-  pull_request:
-    paths: ['songselect/**', 'interactive-editor/**', 'songsync/**', 'wps-office/**', 'plugin-updates/**', 'installer/**', 'requirements-dev.txt', 'LICENSE', '.github/workflows/installer.yml']
+  pull_request:   # Always, also for other files: the branches only take pull requests that passed
   workflow_dispatch:
     inputs:
       release:

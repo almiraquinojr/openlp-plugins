@@ -102,10 +102,20 @@ To build the Windows installer, install [Inno Setup 6](https://jrsoftware.org/is
 
 ### Releasing
 
-Each plugin has its own version. To release, raise `__version__` (`<name>plugin.py`) of each plugin that changed, in the
-pull request with the change. When that is merged into `main`, GitHub tests the plugins, tests and builds the installers
-(`.github/workflows/installer.yml`) and publishes them. Changes merged without raising a version are published with the
-next release.
+Changes are collected on the `develop` branch and released together:
+
+1. Pull requests go into `develop`, where they are squashed. Nothing is published. Work that is not ready for users stays
+   on a branch of its own, as all of `develop` goes out with the next release.
+2. Raise `__version__` (`<name>plugin.py`) of each plugin that changed since the last release, once per release.
+3. To release, open a pull request from `develop` into `main` and merge it with a merge commit:
+
+   ```powershell
+   gh pr create --base main --head develop --title "Release" --body "The changes since the last release."
+   ```
+
+When a version was raised, GitHub then tests the plugins, tests and builds the installers
+(`.github/workflows/installer.yml`) and publishes them, and Plugin Updates offers the new versions. `main` only takes pull
+requests from `develop`, also for urgent corrections.
 
 The installers have no version, only the date they were built. It is also the release's tag: `2026.12.23`, and
 `2026.12.23.1` for a second release on that day. To release a change of the installers alone, run the *Installers*

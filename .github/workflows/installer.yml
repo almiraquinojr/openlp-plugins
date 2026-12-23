@@ -1,38 +1,64 @@
-# Tests the plugins on macOS and Linux, and tests and builds the installers: installer/openlp-plugins.iss for Windows and
-# installer/install.sh for macOS and Linux.
-# On a version tag (v1.0.0, ...) it also publishes a GitHub Release with both attached.
+# Tests the plugins on Linux, and tests and builds the installers: installer/openlp-plugins.iss for Windows and
+# installer/install.sh for macOS and Linux. Nothing runs on macOS here: test there by hand.
+# On main it also publishes a GitHub Release with both attached, when a plugin's version was raised since the last one.
+# To release a change of the installers alone, run it by hand on main with "release" ticked.
 name: Installers
 
 on:
   push:
     branches: [main]
-    tags: ['v*']
     paths: ['songselect/**', 'interactive-editor/**', 'songsync/**', 'wps-office/**', 'installer/**', 'requirements-dev.txt', 'LICENSE', '.github/workflows/installer.yml']
   pull_request:
     paths: ['songselect/**', 'interactive-editor/**', 'songsync/**', 'wps-office/**', 'installer/**', 'requirements-dev.txt', 'LICENSE', '.github/workflows/installer.yml']
   workflow_dispatch:
+    inputs:
+      release:
+        description: Publish a release, also if no plugin's version was raised
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+# One run at a time on main, so that two merges do not make the same release. A waiting run may be dropped for a newer
+# one, which then releases both changes.
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build_date: ${{ steps.info.outputs.build_date }}
+      release: ${{ github.ref == 'refs/heads/main' && (steps.info.outputs.is_due == 'true' || inputs.release == true) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # With the tags of the releases
+
+      - name: Test the release check
+        run: python3 installer/release_info_test.py
+
+      - name: Choose the build date, and whether to release
+        id: info
+        run: |
+          python3 installer/release_info.py > info.txt
+          cat info.txt
+          cat info.txt >> "$GITHUB_OUTPUT"
+
   windows:
+    needs: prepare
     runs-on: windows-latest
     timeout-minutes: 10
+    env:
+      BUILD_DATE: ${{ needs.prepare.outputs.build_date }}
     defaults:
       run:
         shell: pwsh
     steps:
       - uses: actions/checkout@v7
-
-      - name: Read the installer version
-        id: version
-        run: |
-          $version = (Get-Content installer/VERSION -Raw).Trim()
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
-            throw "Tag $env:GITHUB_REF_NAME does not match the installer version $version (expected v$version)"
-          }
-          "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Install Inno Setup
         run: |
@@ -60,23 +86,22 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: OpenLP-Plugins-Setup-${{ steps.version.outputs.version }}
-          path: dist/OpenLP-Plugins-Setup-${{ steps.version.outputs.version }}.exe
+          name: OpenLP-Plugins-Setup
+          path: dist/OpenLP-Plugins-Setup.exe
           if-no-files-found: error
 
   macos-linux:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    needs: prepare
+    env:
+      BUILD_DATE: ${{ needs.prepare.outputs.build_date }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.11'   # As OpenLP's own macOS build
+          python-version: '3.11'
 
       - name: Install PyQt5
         run: python3 -m pip install PyQt5
@@ -84,26 +109,19 @@ jobs:
       - name: Test the installer
         env:
           REQUIRE_QT: 1
-        # On macOS, with the bash 3.2 its users have
-        run: /bin/bash installer/install-test.sh
+        run: bash installer/install-test.sh
 
       - name: Build the archive
-        if: matrix.os == 'ubuntu-latest'
         run: bash installer/build-tar.sh
 
       - uses: actions/upload-artifact@v7
-        if: matrix.os == 'ubuntu-latest'
         with:
           name: OpenLP-Plugins-macOS-Linux
-          path: dist/OpenLP-Plugins-*.tar.gz
+          path: dist/OpenLP-Plugins.tar.gz
           if-no-files-found: error
 
   plugins:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       QT_QPA_PLATFORM: offscreen
@@ -115,7 +133,6 @@ jobs:
           python-version: '3.11'
 
       - name: Install Qt's system libraries
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends libegl1 libgl1 libglib2.0-0 libdbus-1-3 libfontconfig1 \
@@ -157,8 +174,8 @@ jobs:
         run: python -m pytest
 
   release:
-    if: github.ref_type == 'tag'
-    needs: [windows, macos-linux, plugins, wps-office]
+    if: needs.prepare.outputs.release == 'true'
+    needs: [prepare, windows, macos-linux, plugins, wps-office]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -166,7 +183,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ needs.prepare.outputs.build_date }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -178,5 +195,5 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --title "OpenLP Plugins $TAG" --generate-notes --verify-tag
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "OpenLP Plugins $TAG" --generate-notes --latest
           fi

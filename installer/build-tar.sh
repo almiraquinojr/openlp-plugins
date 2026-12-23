@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# Builds dist/OpenLP-Plugins-<version>.tar.gz, with install.sh for macOS and Linux and the plugins it installs.
-# An output folder other than dist can be given as argument.
+# Builds dist/OpenLP-Plugins.tar.gz, with install.sh for macOS and Linux and the plugins it installs.
+# An output folder other than dist can be given as argument. The environment variable BUILD_DATE sets another date than
+# today's, such as 2026.12.23.1 for a second release on a day.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "${1:-$repo/dist}"
 out=$(cd "${1:-$repo/dist}" && pwd)
-version=$(cat "$repo/installer/VERSION")
-name=OpenLP-Plugins-$version
+name=OpenLP-Plugins
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
 
 mkdir -p "$work/$name/plugins"
-cp "$repo/installer/install.sh" "$repo/installer/VERSION" "$repo/LICENSE" "$work/$name/"
+cp "$repo/installer/install.sh" "$repo/LICENSE" "$work/$name/"
+echo "${BUILD_DATE:-$(date +%Y.%m.%d)}" >"$work/$name/BUILD_DATE"
 cp -R "$repo/songselect/songselect" "$repo/interactive-editor/interactiveeditor" "$repo/songsync/songsync" \
     "$work/$name/plugins/"
 find "$work/$name" -name __pycache__ -type d -prune -exec rm -rf {} +

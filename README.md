@@ -14,12 +14,12 @@ rebuilt.
 
 OpenLP **3.1.7 or a later 3.1.x** is needed, with the Songs plugin enabled.
 
-**Windows:** close OpenLP, run `OpenLP-Plugins-Setup-<version>.exe` from this repository's Releases page and tick the
-plugins you want. It needs no administrator rights. Windows may show *Windows protected your PC*, because the installer
+**Windows:** close OpenLP, download and run [OpenLP-Plugins-Setup.exe](https://github.com/almiraquinojr/openlp-plugins/releases/latest/download/OpenLP-Plugins-Setup.exe)
+and tick the plugins you want. It needs no administrator rights. Windows may show *Windows protected your PC*, because the installer
 is not code-signed: choose *More info* > *Run anyway*.
 
-Run a newer installer to update, or the same one to change your choice: the installed plugins are ticked, and unticking
-one removes it. Songs and settings are always kept. If you used the separate SongSync or Interactive Song Editor
+Download the installer again to update, or run the same one to change your choice: the installed plugins are ticked, and
+unticking one removes it. A plugin that is already newer than the one in the installer is kept. Songs and settings are always kept. If you used the separate SongSync or Interactive Song Editor
 installers before, this one takes over from them.
 
 Before changing anything, the installer backs up the song databases to
@@ -30,16 +30,18 @@ close OpenLP and copy its `songsync` and `songs` folders back over the ones in t
 For unattended installs, add `/VERYSILENT /COMPONENTS="songselect,interactiveeditor,songsync,wpsoffice"` with the plugins to
 have; without `/COMPONENTS` the plugins already installed are updated.
 
-**macOS and Linux:** close OpenLP, download `OpenLP-Plugins-<version>.tar.gz` from this repository's Releases page, and
-run this in a terminal, in the folder it was downloaded to:
+**macOS and Linux:** close OpenLP, and run this in a terminal. It downloads the installer to the folder the terminal is
+in, and replaces an earlier download there:
 
 ```sh
-tar -xzf OpenLP-Plugins-*.tar.gz
-bash OpenLP-Plugins-*/install.sh
+curl -fLO https://github.com/almiraquinojr/openlp-plugins/releases/latest/download/OpenLP-Plugins.tar.gz
+rm -rf OpenLP-Plugins
+tar -xzf OpenLP-Plugins.tar.gz
+bash OpenLP-Plugins/install.sh
 ```
 
-It asks which plugins you want, and does the same as the Windows installer: run a newer one to update, or the same one
-to change your choice. Do not use `sudo`. `install.sh --uninstall` removes the plugins, `--show` shows the folders it
+It asks which plugins you want, and does the same as the Windows installer: download it again to update, or run the same
+one to change your choice. Do not use `sudo`. `install.sh --uninstall` removes the plugins, `--show` shows the folders it
 uses, and `--help` lists the other options, such as `--data-dir` for a portable OpenLP. For unattended installs, use
 `--unattended`, or `--plugins songselect,interactiveeditor,songsync` with the plugins to have.
 
@@ -88,6 +90,8 @@ With OpenLP closed:
   Office, which must be installed and closed. The show is on the screen for some seconds.
 - `pwsh installer\installer-test.ps1` checks the Windows installer in a temporary folder.
 - `bash installer/install-test.sh` does so for the macOS and Linux installer. It needs one of those, or WSL.
+  GitHub only runs it on Linux: after changing `install.sh`, run it on a Mac too.
+- `.venv\Scripts\python installer\release_info_test.py` checks when a release is made.
 
 To build the Windows installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php)
 (`winget install JRSoftware.InnoSetup`) and run `ISCC installer\openlp-plugins.iss`, which writes it to `dist\`.
@@ -95,14 +99,17 @@ To build the Windows installer, install [Inno Setup 6](https://jrsoftware.org/is
 
 ### Releasing
 
-The plugins and the installers have their own versions. For a release, raise `__version__` in each plugin that changed
-(`<name>plugin.py`) and the one in `installer/VERSION`, which both installers use, commit and push, then push a tag
-with the installers' version. GitHub tests the plugins, tests and builds the installers
-(`.github/workflows/installer.yml`) and publishes them:
+Each plugin has its own version. To release, raise `__version__` (`<name>plugin.py`) of each plugin that changed, in the
+pull request with the change. When that is merged into `main`, GitHub tests the plugins, tests and builds the installers
+(`.github/workflows/installer.yml`) and publishes them. Changes merged without raising a version are published with the
+next release.
+
+The installers have no version, only the date they were built. It is also the release's tag: `2026.12.23`, and
+`2026.12.23.1` for a second release on that day. To release a change of the installers alone, run the *Installers*
+workflow by hand on `main` with *release* ticked:
 
 ```powershell
-git tag v1.0.0
-git push origin v1.0.0
+gh workflow run installer.yml --ref main -f release=true
 ```
 
 The history of the two older plugins, from when they had their own repositories, is part of this one.

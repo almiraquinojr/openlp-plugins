@@ -73,6 +73,13 @@ function Add-OldInstall([string]$Plugin, [string]$Location) {
     Set-ItemProperty "$uninstallKey\$($oldIds[$Plugin])_is1" -Name InstallLocation -Value $Location
 }
 
+function Set-PluginVersion([string]$Version) {
+    <# Of the installed SongSync #>
+    $file = "$contrib\plugins\songsync\songsyncplugin.py"
+    $code = (Get-Content $file -Raw) -replace "(?m)^__version__ = '.*'", "__version__ = '$Version'"
+    Set-Content $file $code -NoNewline
+}
+
 function Test-OldEntry([string]$Plugin) { Test-Path -LiteralPath "$uninstallKey\$($oldIds[$Plugin])_is1" }
 
 function Invoke-Setup([string[]]$Arguments) {
@@ -122,6 +129,26 @@ try {
     Check ((Get-Backups).Count -eq 0) 'nothing to back up, no backup made'
     Check (Test-Path "$contrib\uninstall\unins000.exe") 'the uninstaller is outside the plugins folder'
 
+    Write-Host 'Newer and older plugins'
+    $pluginFile = "$contrib\plugins\songsync\songsyncplugin.py"
+    $bundled = [regex]::Match((Get-Content $pluginFile -Raw), "(?m)^__version__ = '(.*)'").Groups[1].Value
+    foreach ($version in '99.0.0', ($bundled -replace '\d+$', '100')) {
+        Set-PluginVersion $version
+        Set-Content "$contrib\plugins\songsync\lib\new_module.py" '# only in the newer version'
+        Invoke-Setup @($data)
+        Check ((Get-Content $pluginFile -Raw).Contains("__version__ = '$version'")) "$version is newer and kept"
+        Check (Test-Path "$contrib\plugins\songsync\lib\new_module.py") 'with all its files'
+    }
+    foreach ($version in '0.0.99', $bundled, 'nonsense') {
+        Set-PluginVersion $version
+        Invoke-Setup @($data)
+        Check (Test-Installed @('songselect', 'interactiveeditor', 'songsync', 'wpsoffice')) "$version is replaced"
+    }
+    Set-PluginVersion '99.0.0'
+    Invoke-Setup @($data, '/COMPONENTS="songselect,interactiveeditor,wpsoffice"')
+    Check (Test-Installed @('songselect', 'interactiveeditor', 'wpsoffice')) 'a newer one can still be removed'
+    Invoke-Setup @($data, '/COMPONENTS="songselect,interactiveeditor,songsync,wpsoffice"')
+
     Write-Host 'Choosing plugins'
     Add-Leftovers 'songsync'
     Add-Leftovers 'interactiveeditor'
@@ -157,6 +184,7 @@ try {
     foreach ($plugin in 'songselect', 'songsync', 'wpsoffice') {
         New-Item -ItemType Directory -Force "$contrib\plugins\$plugin\lib\__pycache__" | Out-Null
         Set-Content "$contrib\plugins\$plugin\lib\__pycache__\x.pyc" 'bytecode'
+        Set-Content "$contrib\plugins\$plugin\lib\new_module.py" '# of a version that came another way'
     }
     New-Item -ItemType Directory -Force "$contrib\plugins\someone-elses" | Out-Null
     Set-Content "$contrib\plugins\someone-elses\plugin.py" '# not ours'

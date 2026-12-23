@@ -9,8 +9,8 @@ rebuilt.
 | [Interactive Editor](interactive-editor/README.md) | Adds a mode to the editors of songs and custom slides with all text at once, next to the slides it makes. |
 | [SongSync](songsync/README.md) | Keeps the song libraries of several computers in step, through a [server](songsync/server/README.md). |
 | [WPS Office](wps-office/README.md) | Shows presentations with WPS Office, on computers without PowerPoint. Windows only. |
-| [Service Automation](service-automation/README.md) | Starts items of the service by itself: at a time of the day, or when another one ends, such as a welcome image after a video. |
-| [Tweaks](tweaks/README.md) | Small corrections of OpenLP, to choose from: no black screen when a theme's background video loops, or between songs with the same one. |
+| [Service Automation](service-automation/README.md) | Starts items of the service by itself: at a time of the day, or when another one ends, such as a welcome image after a video. With a countdown. |
+| [Tweaks](tweaks/README.md) | Small corrections of OpenLP, to choose from: no black screen when a theme's background video loops, or between songs with the same one, and that video comes back after a hidden screen. |
 | [Plugin Updates](plugin-updates/README.md) | Offers updates of these plugins when OpenLP starts. Comes with any of them. |
 
 ## Install

@@ -24,7 +24,8 @@ Service Automation community plugin.
 OpenLP 3.1.x loads it from ``<data folder>/contrib/plugins/serviceautomation/``, so it works with an official
 build without rebuilding OpenLP. It uses relative imports so the folder can live anywhere the loader finds it.
 
-For each item of the service, the user can choose when it starts, and what happens when it ends.
+For each item of the service, the user can choose when it starts, and what happens when it ends. An item
+can also be a countdown.
 """
 import logging
 import re
@@ -40,6 +41,7 @@ from openlp.core.ui.style import is_ui_theme_dark
 from openlp.core.version import get_version
 
 from .lib.advancer import Advancer
+from .lib.countdown import CountdownRunner
 from .lib.ending import keep_in_service_files
 from .lib.schedule import Scheduler
 from .lib.servicelist import ServiceList
@@ -77,6 +79,7 @@ class ServiceAutomationPlugin(Plugin):
         super().__init__('service_automation', version=__version__)
         self.weight = -1
         self.advancer = None
+        self.countdown_runner = None
         self.scheduler = None
         self.service_list = None
         # UiIcons() first, as it sets qtawesome's default colour from the palette
@@ -84,6 +87,7 @@ class ServiceAutomationPlugin(Plugin):
         color = {'color': 'white'} if is_ui_theme_dark() else {}
         self.icon_path = qta.icon('mdi.skip-next-circle-outline', **color)
         self.start_icon = qta.icon('mdi.clock-start', **color)
+        self.countdown_icon = qta.icon('mdi.timer-outline', **color)
         self.icon = self.icon_path
         # The State name must match the Registry key, which RegistryBase derives from the class name
         # (ServiceAutomationPlugin -> 'service_automation_plugin')
@@ -98,10 +102,12 @@ class ServiceAutomationPlugin(Plugin):
     def initialise(self):
         super().initialise()
         if self.advancer is None:
-            advancer = Advancer()
+            self.countdown_runner = CountdownRunner()
+            self.countdown_runner.start()
+            advancer = Advancer(self.countdown_runner)
             advancer.start()
             self.advancer = advancer
-            self.service_list = ServiceList(self.icon, self.start_icon, advancer.on_live_changed)
+            self.service_list = ServiceList(self.icon, self.start_icon, self.countdown_icon, advancer.on_live_changed)
             self.service_list.add()
             self.scheduler = Scheduler(advancer)
             self.scheduler.start()
@@ -117,6 +123,8 @@ class ServiceAutomationPlugin(Plugin):
         self.scheduler = None
         self.advancer.stop()
         self.advancer = None
+        self.countdown_runner.stop()
+        self.countdown_runner = None
         if not self.is_active():
             self.service_list.remove()
 
@@ -125,7 +133,7 @@ class ServiceAutomationPlugin(Plugin):
         return translate('ServiceAutomationPlugin', '<strong>Service Automation</strong><br />Starts items of the '
                          'service by itself: at a time, or when another one ends, such as a welcome image after a '
                          'video. Right-click an item in the service and choose <em>Start at Time of Day</em> '
-                         'or <em>When It Ends</em>.')
+                         'or <em>When It Ends</em>. The toolbar of the service has a button to add a countdown.')
 
     def set_plugin_text_strings(self):
         """

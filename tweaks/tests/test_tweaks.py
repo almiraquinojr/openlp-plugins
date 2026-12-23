@@ -35,6 +35,7 @@ from openlp.core.ui import DisplayControllerType, HideMode
 from openlp.core.ui.media import MediaType
 from openlp.core.ui.media.vlcplayerpl import VlcPlayerPL
 from tweaks import tweaksplugin
+from tweaks.lib.hiddenvideo import HiddenVideo
 from tweaks.lib.themevideo import ThemeVideo
 from tweaks.lib.tweak import Tweak
 from tweaks.tweaksplugin import TweaksPlugin, is_supported
@@ -156,10 +157,20 @@ class MediaController:
         self.loaded = []
         self.will_autoplay_media = True
         self.current_media_players = {}
+        self.calls = []
         self.live_kill_timer = MagicMock(**{'isActive.return_value': False})
         self.live_controller = SimpleNamespace(
             controller_type=DisplayControllerType.Live, current_hide_mode=None, vlc_media=None,
             output_has_changed=MagicMock(), vlc_media_player=MagicMock(**{'is_playing.return_value': True}))
+
+    def media_blank(self, message):
+        self.calls.append('blank')
+
+    def media_unblank(self, message):
+        self.calls.append('unblank')
+
+    def _media_set_visibility(self, controller, is_visible):
+        self.calls.append(is_visible)
 
     def decide_autoplay(self, service_item, controller):
         pass
@@ -255,3 +266,56 @@ def test_turning_it_on_loads_the_video_once_more(media, video, settings):
     plugin.config_update()
     assert show(media, item)
     assert 'load_video' not in vars(media) and 'load' not in vars(media.vlc_playerpl)
+
+
+@pytest.fixture
+def hide(media, registry, video):
+    """Hides or shows the screen as OpenLP's live controller does, while a theme's video plays."""
+    show(media, song(video / 'one/a.mp4'))
+    # As OpenLP does
+    registry.register_function('songs_blank', media.media_blank)
+    registry.register_function('songs_unblank', media.media_unblank)
+
+    def hide(name, mode, is_live=True):
+        media.calls.clear()
+        if mode is None:
+            registry.execute(f'{name}_unblank', ['item', is_live])
+        else:
+            registry.execute(f'{name}_blank', ['item', is_live, mode])
+        return media.calls
+    return hide
+
+
+@pytest.mark.parametrize('name', ['songs', 'custom', 'bibles'])
+def test_hidden_video_comes_back(hide, name):
+    TweaksPlugin().initialise()
+    assert hide(name, HideMode.Blank) == ['blank']
+    assert hide(name, HideMode.Theme) == ['blank', True]
+    assert hide(name, HideMode.Screen) == ['blank']
+    assert hide(name, None) == ['unblank']
+
+
+@pytest.mark.parametrize('change', [
+    lambda media: setattr(media.live_controller.media_info, 'is_theme_background', False),
+    lambda media: setattr(media.live_controller.media_info, 'is_background', False),
+    lambda media: media.live_kill_timer.isActive.configure_mock(return_value=True),
+    lambda media: media.current_media_players.clear(),
+])
+def test_other_videos_are_left_to_openlp(hide, media, change):
+    TweaksPlugin().initialise()
+    change(media)
+    assert hide('songs', HideMode.Theme) == ['blank']
+
+
+def test_preview_does_not_show_a_video(hide):
+    TweaksPlugin().initialise()
+    assert True not in hide('songs', HideMode.Theme, is_live=False)
+
+
+def test_turning_off_hidden_video(hide, settings):
+    plugin = TweaksPlugin()
+    plugin.initialise()
+    settings.setValue(HiddenVideo.setting(), False)
+    plugin.config_update()
+    assert hide('songs', HideMode.Theme) == ['blank']
+    assert hide('custom', HideMode.Theme) == [] and hide('custom', None) == []

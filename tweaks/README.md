@@ -31,6 +31,18 @@ Videos of the *Media* plugin are not changed: they only loop when you choose tha
 
 After turning it on, it applies from the next song. It is not for themes with a live stream.
 
+### Theme background videos come back after a hidden screen
+
+On from the start. OpenLP only has the background video of a theme follow the screen for songs, and not fully:
+
+- When you choose *Show Theme* after a black screen or the desktop, the video stays hidden, also with songs.
+- Custom slides, countdowns and Bible verses that go live while the screen is hidden have no video when you show the
+  screen again.
+- With those items, *Show Desktop* leaves the video in front of the desktop.
+
+With this tweak, the video is shown and hidden as it should be. It applies from the next time you hide or show the
+screen.
+
 ## Adding a tweak
 
 Make a subclass of `Tweak` (`tweaks/lib/tweak.py`) in a module of its own, and add it to `TWEAKS` in

@@ -5,6 +5,8 @@ Starts items of the service by itself, without anyone at the computer:
 - **when another item ends**, such as a welcome image after the opening video;
 - **at a time of the day**, such as the opening video at 10:00.
 
+It also adds a **countdown**, such as "We start in 05:00".
+
 ## Install
 
 See [the main README](../README.md#install). It needs OpenLP **3.1.7 or a later 3.1.x**; on anything else it disables
@@ -61,10 +63,37 @@ One minute before the time, a notice appears above the service. *Don't Start* sk
   computer that was asleep, unless it is less than a minute late.
 - When items have the same time, the first one in the service starts.
 
+## A countdown
+
+Choose *Add Countdown* in the toolbar of the service, the button with a stopwatch:
+
+![Making a countdown](docs/countdown.png)
+
+- *Until* counts to a time of the day, and ends then whenever it was started. When that time is over already, it goes on
+  at once.
+- *For* takes the same time each time the item goes live.
+
+To play the opening video when it reaches zero, right-click the countdown and choose *When It Ends...*. It can also start
+by itself, with *Start at Time of Day...*. If you choose neither, it stays at 00:00.
+
+Under *Theme* you can give the countdown a theme of its own, which it then has whatever *Theme Level* is in OpenLP's
+settings. *Default* is the theme that other items in the service get. A computer that does not have the chosen theme uses
+the default one.
+
+When a countdown goes live, it always shows the screen, as *Show Presentation* does, also after a black screen or the
+desktop. You can still hide the screen after that.
+
+The stage view and the remote show the time too. *Edit Countdown...* in its menu also works while it is live; one of the kind *For* starts again then.
+While the screen is blanked, the time goes on, but nothing happens at zero until you show the screen again.
+
 ## Good to know
 
+- With a video as the background of the theme, turn on *Theme background videos come back after a hidden screen* in the
+  [Tweaks](../tweaks/README.md) plugin. Otherwise OpenLP leaves that video hidden in some cases when you hide the screen
+  and show it again.
+
 - The choices are saved in the service file. A computer without the plugin can open that file too, but loses them when it
-  saves it.
+  saves it. A countdown is a custom slide there, on which the time stands still.
 - Presentations (PowerPoint, Impress, PDF) have no *When It Ends...*, as OpenLP is not told when they end. They can be
   the item to go to.
 - Only items in the service count, not those shown from the library.

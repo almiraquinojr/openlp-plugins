@@ -33,9 +33,12 @@ from PyQt5 import QtCore, QtWidgets
 
 from serviceautomation import serviceautomationplugin
 from serviceautomation.serviceautomationplugin import ServiceAutomationPlugin, is_supported
+from serviceautomation.lib import countdown as countdowns
+from serviceautomation.lib.countdown import Countdown, format_seconds, get_countdown, replace_time
+from serviceautomation.lib.countdowndialog import CountdownDialog
 from serviceautomation.lib.ending import Action, Ending, ensure_ending, get_ending, get_start, set_start
 from serviceautomation.lib.endingdialog import EndingDialog
-from serviceautomation.lib.schedule import next_moment, show_time
+from serviceautomation.lib.clock import next_moment, show_time
 from serviceautomation.lib.startdialog import StartDialog
 from openlp.core.common.actions import ActionList
 from openlp.core.lib import ItemCapabilities
@@ -57,14 +60,30 @@ class LiveController(QtCore.QObject):
         self.current_hide_mode = None
         self.row = 0
         self.media_info = SimpleNamespace(is_playing=False)
+        self.displays = [MagicMock()]
+        self.preview_display = MagicMock()
+        self.screen_capture = 'old'
         self.play_slides_loop = MagicMock(**{'isChecked.return_value': False})
         self.preview_widget = SimpleNamespace(current_slide_number=lambda: self.row,
                                               slide_count=lambda: len(self.service_item.slides))
 
     def add_service_manager_item(self, item, row):
+        if row >= 0 and item == self.service_item:
+            self.go_to(row)
+        else:
+            self.process_item(item, row)
+
+    def process_item(self, item, row):
         # OpenLP makes a copy too
         self.service_item = copy_of(item)
         self.go_to(max(row, 0))
+
+    def output_has_changed(self):
+        self.slidecontroller_changed.emit()
+
+    def replace_service_manager_item(self, item):
+        if item == self.service_item:
+            self.process_item(item, 0)
 
     def go_to(self, row):
         self.row = row
@@ -83,7 +102,11 @@ class MediaController(QtCore.QObject):
         super().__init__()
         self.live = live
         self.current_media_players = {'live': None}
+        self.shown = []
         self.vlc_live_media_stop.connect(self.stop)
+
+    def media_unblank(self, message):
+        self.shown.append(message[0])
 
     def media_play(self, live):
         live.media_info.is_playing = True
@@ -125,6 +148,7 @@ def openlp(settings, state, registry, qtbot, monkeypatch):
     qtbot.addWidget(main_window)
     registry.register('main_window', main_window)
     registry.register('preview_controller', MagicMock())
+    registry.register('theme_manager', MagicMock(**{'get_theme_names.return_value': ['Red', 'Blue']}))
     live = LiveController()
     registry.register('live_controller', live)
     media = MediaController(live)
@@ -137,7 +161,11 @@ def openlp(settings, state, registry, qtbot, monkeypatch):
     items = [make_item('Video', capability=ItemCapabilities.RequiresMedia), make_item('Slides', 3),
              make_item('Welcome'), make_item('Talk')]
     items[3].service_item_type = ServiceItemType.Command
-    monkeypatch.setattr(ServiceItem, '_create_slides', lambda self: None)
+
+    def create_slides(self):
+        self._rendered_slides = [{'text': slide['text'].replace('\n', '<br>'), 'chords': slide['text']}
+                                 for slide in self.slides]
+    monkeypatch.setattr(ServiceItem, '_create_slides', create_slides)
     monkeypatch.setattr(ServiceItem, 'get_frames', lambda self: self.slides)
     monkeypatch.setattr(ServiceItem, 'get_rendered_frame', lambda self, row, clean=False: str(row))
     manager.service_items = [{'service_item': item, 'order': number, 'expanded': False, 'selected': False}
@@ -147,6 +175,7 @@ def openlp(settings, state, registry, qtbot, monkeypatch):
     plugin.initialise()
     yield SimpleNamespace(live=live, media=media, manager=manager, items=items, plugin=plugin, registry=registry)
     if plugin.advancer:
+        plugin.countdown_runner.stop()
         plugin.scheduler.stop()
         plugin.advancer.stop()
 
@@ -663,3 +692,300 @@ def test_switching_off_stops_the_schedule(openlp):
     assert not scheduler.timer.isActive() and scheduler.notice is None and openlp.plugin.scheduler is None
     openlp.plugin.toggle_status(PluginStatus.Active)
     assert openlp.plugin.scheduler.timer.isActive()
+
+
+class CountdownClock:
+    """The time for a countdown, which is live from 09:55. Its own timer does not run."""
+    def __init__(self, openlp, countdown, time='09:55:00'):
+        self.openlp = openlp
+        self.runner = openlp.plugin.countdown_runner
+        self.runner.now = lambda: self.time
+        self.time = Clock.read(time)
+        self.item = countdowns.make_item(countdown)
+        openlp.manager.service_items.insert(
+            0, {'service_item': self.item, 'order': 1, 'expanded': False, 'selected': False})
+        openlp.manager.repaint_service_list(0, -1)
+
+    def go_live(self):
+        self.openlp.manager.set_item(0)
+        self.runner.timer.setInterval(10 ** 6)
+
+    def at(self, time):
+        self.time = Clock.read(time)
+        self.runner.on_tick()
+
+    def shown(self):
+        """What the display was told last"""
+        script = self.openlp.live.displays[0]._run_javascript.call_args.args[0]
+        return json.loads(script[script.rindex('(') + 1:-1])
+
+
+def test_countdown_of_a_time(openlp):
+    clock = CountdownClock(openlp, Countdown('We start in', 300))
+    assert clock.item.slides[0]['text'] == 'We start in\n05:00'
+    clock.go_live()
+    clock.at('09:55:00.500000')
+    clock.at('09:55:01')
+    assert clock.shown() == '04:59'
+    clock.at('09:59:59.100000')
+    assert clock.shown() == '00:01'
+    clock.at('10:00:00')
+    assert clock.shown() == '00:00' and not clock.runner.timer.isActive()
+
+
+def test_countdown_until_a_time_of_the_day(openlp):
+    clock = CountdownClock(openlp, Countdown('', until='11:00'))
+    assert clock.item.slides[0]['text'] == '--:--'
+    clock.go_live()
+    assert clock.shown() == '1:05:00'
+    clock.at('10:30:00')
+    assert clock.shown() == '30:00'
+
+
+def test_countdown_only_tells_when_the_time_changes(openlp):
+    clock = CountdownClock(openlp, Countdown('', 300))
+    clock.go_live()
+    clock.at('09:55:01')
+    display = openlp.live.displays[0]._run_javascript
+    count = display.call_count
+    clock.at('09:55:01.300000')
+    clock.at('09:55:01.900000')
+    assert display.call_count == count
+
+
+def test_stage_view_gets_the_time(openlp):
+    clock = CountdownClock(openlp, Countdown('We start in', 300))
+    clock.go_live()
+    clock.at('09:55:01')
+    live_item = openlp.live.service_item
+    assert live_item.slides[0]['text'] == 'We start in\n04:59'
+    assert live_item.rendered_slides[0]['text'] == 'We start in<br>04:59'
+    assert openlp.live.screen_capture is None
+    # The service still has the whole time
+    assert clock.item.slides[0]['text'] == 'We start in\n05:00'
+    assert clock.item.rendered_slides[0]['text'] == 'We start in<br>05:00'
+
+
+def test_countdown_goes_on_at_zero(openlp):
+    clock = CountdownClock(openlp, Countdown('', 300))
+    choose(clock.item, Action.Item, openlp.items[2])
+    clock.go_live()
+    clock.at('09:59:59')
+    assert not openlp.plugin.advancer.timer.isActive()
+    clock.at('10:00:00')
+    pass_time(openlp)
+    assert is_live(openlp, openlp.items[2]) and not clock.runner.timer.isActive()
+
+
+def test_countdown_that_is_over_already_goes_on(openlp, qtbot):
+    clock = CountdownClock(openlp, Countdown('', until='09:50'))
+    choose(clock.item, Action.Next)
+    clock.go_live()
+    assert clock.shown() == '00:00'
+    qtbot.waitUntil(lambda: is_live(openlp, openlp.items[0]), timeout=1000)
+
+
+def test_blanking_holds_a_countdown_at_zero(openlp):
+    clock = CountdownClock(openlp, Countdown('', 300))
+    choose(clock.item, Action.Next)
+    clock.go_live()
+    openlp.live.set_hide_mode(HideMode.Blank)
+    clock.at('10:00:00')
+    assert not openlp.plugin.advancer.timer.isActive()
+    openlp.live.set_hide_mode(None)
+    assert openlp.plugin.advancer.timer.isActive()
+
+
+def test_countdown_starts_again(openlp):
+    clock = CountdownClock(openlp, Countdown('', 300))
+    clock.go_live()
+    clock.at('09:57:00')
+    openlp.manager.set_item(1)
+    assert clock.runner.item is None and not clock.runner.timer.isActive()
+    clock.go_live()
+    clock.at('09:57:01')
+    assert clock.shown() == '04:59'
+
+
+@pytest.mark.parametrize('now, end', [
+    ('09:00:00', '2026-12-27 10:00'), ('10:00:00', '2026-12-27 10:00'), ('10:20:00', '2026-12-27 10:00'),
+    ('23:00:00', '2026-12-28 10:00')])
+def test_end_of_a_countdown_to_a_time(now, end):
+    assert Countdown(until='10:00').end(Clock.read(now)) == datetime.fromisoformat(end)
+
+
+@pytest.mark.parametrize('seconds, text', [(0, '00:00'), (59, '00:59'), (300, '05:00'), (3600, '1:00:00')])
+def test_format_seconds(seconds, text):
+    assert format_seconds(seconds) == text
+
+
+def test_replace_time():
+    assert replace_time('At 05:00<br>05:00', '05:00', '04:59') == 'At 05:00<br>04:59'
+
+
+def test_countdown_dialog(openlp, qtbot):
+    dialog = CountdownDialog(None, ['Red', 'Blue'])
+    qtbot.addWidget(dialog)
+    ok = dialog.button_box.button(QtWidgets.QDialogButtonBox.Ok)
+    assert dialog.countdown().until and dialog.time_edit.isEnabled() and not dialog.minutes_spin_box.isEnabled()
+    dialog.for_button.setChecked(True)
+    assert dialog.countdown().to_dict() == {'text': 'We start in', 'seconds': 300, 'until': None}
+    dialog.minutes_spin_box.setValue(0)
+    assert not ok.isEnabled()
+    dialog.seconds_spin_box.setValue(30)
+    assert ok.isEnabled() and dialog.countdown().seconds == 30
+    again = CountdownDialog(None, ['Red', 'Blue'], Countdown('Soon', 90))
+    qtbot.addWidget(again)
+    assert again.countdown().to_dict() == {'text': 'Soon', 'seconds': 90, 'until': None}
+
+
+def test_adding_and_editing_a_countdown(openlp, monkeypatch):
+    manager, service_list = openlp.manager, openlp.plugin.service_list
+
+    def answer(dialog):
+        dialog.for_button.setChecked(True)
+        dialog.minutes_spin_box.setValue(answer.minutes)
+        dialog.accept()
+        return True
+    answer.minutes = 3
+    monkeypatch.setattr(CountdownDialog, 'exec', answer)
+    monkeypatch.setattr(ServiceItem, 'render_text_items', lambda self: None)
+    service_list.add_action.trigger()
+    item = manager.service_items[-1]['service_item']
+    assert get_countdown(item).seconds == 180
+    assert item != countdowns.make_item(Countdown('', 180))
+    assert manager.service_manager_list.topLevelItem(4).text(0) == 'Countdown of 03:00: We start in'
+    manager.menu.aboutToShow.emit()
+    assert service_list.edit_action.isVisible() and service_list.action.isVisible()
+    manager.set_item(4)
+    answer.minutes = 7
+    service_list.edit_action.trigger()
+    # Also when it is live
+    assert item.slides[0]['text'] == openlp.live.service_item.slides[0]['text'] == 'We start in\n07:00'
+    manager.repaint_service_list(1, -1)
+    manager.menu.aboutToShow.emit()
+    assert not service_list.edit_action.isVisible()
+
+
+def test_dialog_for_the_end_of_a_countdown(openlp, qtbot):
+    item = countdowns.make_item(Countdown('', 300))
+    dialog = EndingDialog(None, [item, *openlp.items], 0, 5)
+    qtbot.addWidget(dialog)
+    assert dialog.seconds_spin_box.minimum() == dialog.seconds_spin_box.value() == 0
+
+
+def test_countdown_in_a_service_file(openlp):
+    item = countdowns.make_item(Countdown('We start in', until='10:00'))
+    data = json.loads(json.dumps(item.get_service_repr(True)))
+    loaded = ServiceItem()
+    loaded.set_from_service({'serviceitem': data}, version=3)
+    assert get_countdown(loaded).to_dict() == {'text': 'We start in', 'seconds': 0, 'until': '10:00'}
+    assert loaded.name == 'custom' and loaded.slides[0]['text'] == 'We start in\n--:--'
+
+
+@pytest.mark.parametrize('data', [None, 'x', {}, {'seconds': 0}, {'seconds': -5}, {'seconds': True},
+                                  {'seconds': 10 ** 9}, {'seconds': '5'}, {'until': '25:00'}])
+def test_useless_countdown_in_a_service_file(data):
+    assert Countdown.from_dict(data) is None
+
+
+def test_switching_off_removes_the_button(openlp):
+    toolbar = openlp.manager.toolbar
+    assert 'addCountdown' in toolbar.actions
+    openlp.plugin.toggle_status(PluginStatus.Inactive)
+    assert 'addCountdown' not in toolbar.actions and openlp.plugin.countdown_runner is None
+    openlp.plugin.toggle_status(PluginStatus.Active)
+    assert 'addCountdown' in toolbar.actions
+
+
+@pytest.mark.parametrize('has_video', [True, False])
+def test_theme_video_is_shown_with_the_screen(openlp, has_video):
+    if has_video:
+        openlp.items[2].add_capability(ItemCapabilities.HasBackgroundVideo)
+    set_start(openlp.items[2], '09:55')
+    clock = Clock(openlp, '09:54:59')
+    openlp.manager.set_item(1)
+    openlp.live.set_hide_mode(HideMode.Blank)
+    clock.at('09:55:00')
+    assert openlp.live.current_hide_mode is None
+    assert openlp.media.shown == ([openlp.live.service_item] if has_video else [])
+
+
+def has_own_theme(item):
+    return item.is_capable(ItemCapabilities.ProvidesOwnTheme)
+
+
+def test_theme_of_a_countdown(openlp):
+    plain, red = countdowns.make_item(Countdown('', 300)), countdowns.make_item(Countdown('', 300), 'Red')
+    assert plain.theme is None and not has_own_theme(plain)
+    assert red.theme == 'Red' and has_own_theme(red)
+    # "Change Item Theme"
+    red.update_theme('Blue')
+    assert red.theme == 'Blue' and red.capabilities.count(ItemCapabilities.ProvidesOwnTheme) == 1
+    red.update_theme(None)
+    assert not has_own_theme(red)
+    openlp.items[1].update_theme('Red')
+    assert not has_own_theme(openlp.items[1])
+
+
+@pytest.mark.parametrize('theme, is_known', [('Red', True), ('Gone', False), (None, False)])
+def test_theme_of_a_countdown_in_a_service_file(openlp, theme, is_known):
+    item = countdowns.make_item(Countdown('', 300), theme)
+    # Saved on a computer that has the theme
+    if theme and not is_known:
+        item.add_capability(ItemCapabilities.ProvidesOwnTheme)
+    loaded = ServiceItem()
+    loaded.set_from_service({'serviceitem': json.loads(json.dumps(item.get_service_repr(True)))}, version=3)
+    assert loaded.theme == theme and has_own_theme(loaded) is is_known
+
+
+def test_choosing_the_theme_of_a_countdown(openlp, qtbot, monkeypatch):
+    manager, service_list = openlp.manager, openlp.plugin.service_list
+    dialog = CountdownDialog(None, ['Red'], Countdown('', 300), 'Gone')
+    qtbot.addWidget(dialog)
+    assert dialog.theme() == 'Gone'
+    monkeypatch.setattr(ServiceItem, 'render_text_items', lambda self: None)
+
+    def answer(dialog):
+        answer.before = dialog.theme()
+        dialog.theme_combo_box.setCurrentIndex(answer.index)
+        dialog.accept()
+        return True
+    monkeypatch.setattr(CountdownDialog, 'exec', answer)
+    answer.index = 2
+    service_list.add_action.trigger()
+    item = manager.service_items[-1]['service_item']
+    assert answer.before is None and item.theme == 'Blue'
+    manager.set_item(4)
+    answer.index = 0
+    service_list.edit_action.trigger()
+    assert answer.before == 'Blue' and item.theme is None and openlp.live.service_item.theme is None
+
+
+@pytest.mark.parametrize('hide_mode', [HideMode.Blank, HideMode.Theme, HideMode.Screen])
+def test_countdown_shows_the_screen(openlp, hide_mode):
+    clock = CountdownClock(openlp, Countdown('', 300))
+    openlp.live.set_hide_mode(hide_mode)
+    clock.go_live()
+    assert openlp.live.current_hide_mode is None
+    # Hidden after that, it stays so
+    openlp.live.set_hide_mode(hide_mode)
+    clock.at('09:55:01')
+    openlp.live.add_service_manager_item(clock.item, 0)
+    openlp.live.replace_service_manager_item(clock.item)
+    assert openlp.live.current_hide_mode == hide_mode
+    # Until it goes live again
+    clock.go_live()
+    assert openlp.live.current_hide_mode is None
+
+
+def test_other_items_leave_the_screen_as_it_is(openlp):
+    openlp.live.set_hide_mode(HideMode.Blank)
+    openlp.manager.set_item(1)
+    assert openlp.live.current_hide_mode == HideMode.Blank
+
+
+def test_switching_off_uncovers_the_live_controller(openlp):
+    assert 'add_service_manager_item' in vars(openlp.live)
+    openlp.plugin.toggle_status(PluginStatus.Inactive)
+    assert 'add_service_manager_item' not in vars(openlp.live)

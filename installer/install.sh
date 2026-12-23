@@ -64,7 +64,7 @@ summary_of() {
         songselect) echo 'import songs from CCLI SongSelect' ;;
         interactiveeditor) echo 'edit songs and custom slides next to how they look' ;;
         songsync) echo 'keep songs the same on several computers' ;;
-        serviceautomation) echo 'start items at a time, or when another one ends' ;;
+        serviceautomation) echo 'start items at a time or after another one, and a countdown' ;;
         tweaks) echo 'small corrections of OpenLP, to choose from' ;;
     esac
 }

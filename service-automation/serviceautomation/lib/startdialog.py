@@ -21,18 +21,15 @@
 """
 The window to choose when an item starts.
 """
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from PyQt5 import QtCore, QtWidgets
 
 from openlp.core.common.i18n import translate
 from openlp.core.lib.ui import create_button_box
 
+from .clock import next_moment, propose_time
 from .ending import get_start, set_start
-from .schedule import next_moment
-
-# The time that is proposed is a multiple of this, in minutes
-STEP = 5
 
 
 class StartDialog(QtWidgets.QDialog):
@@ -66,11 +63,7 @@ class StartDialog(QtWidgets.QDialog):
         self.main_layout.addStretch()
         self.button_box = create_button_box(self, 'button_box', ['cancel', 'ok'])
         self.main_layout.addWidget(self.button_box)
-        start = get_start(item)
-        if start is None:
-            now = datetime.now()
-            proposal = now + timedelta(minutes=STEP - now.minute % STEP)
-            start = proposal.strftime('%H:%M')
+        start = get_start(item) or propose_time(datetime.now())
         self.time_edit.setTime(QtCore.QTime.fromString(start, 'HH:mm'))
         self.check_box.setChecked(get_start(item) is not None)
         self.time_edit.setEnabled(self.check_box.isChecked())

@@ -25,7 +25,7 @@ Plays a service that goes on by itself in a real OpenLP.
 
 It needs Windows, an installed OpenLP, and a video of 3 to 4 seconds. OpenLP must not be running. It gets its own
 temporary data folder and settings, so it does not touch the installed plugins. Its display is a small window at the
-top left of the screen, which must stay uncovered. It takes about 50 seconds. With SESSION_SCREENSHOTS set to a folder,
+top left of the screen, which must stay uncovered. It takes about a minute. With SESSION_SCREENSHOTS set to a folder,
 the pictures and the log are kept there.
 """
 import json
@@ -37,7 +37,7 @@ import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-TIME_LIMIT = 75
+TIME_LIMIT = 90
 SETTINGS = """[core]
 application%20version=3.1.7
 has%20run%20wizard=true
@@ -102,6 +102,11 @@ def is_theme():
     return red > 150 and green < 80 and blue < 80
 
 
+def is_blue():
+    red, green, blue = pixel()
+    return blue > 150 and red < 80 and green < 80
+
+
 def add_video():
     library = Registry().get('media_plugin').media_item
     if not library.list_view.topLevelItemCount():
@@ -158,6 +163,21 @@ def choose_start(position, hour, minute):
     Registry().get('service_automation_plugin').service_list.start_action.trigger()
 
 
+def choose_countdown(action, seconds, theme=None):
+    def answer():
+        dialog = QtWidgets.QApplication.activeModalWidget()
+        until(lambda: False, .3)
+        if not (sandbox / 'countdown.png').exists():
+            dialog.grab().save(str(sandbox / 'countdown.png'))
+        dialog.for_button.setChecked(True)
+        dialog.minutes_spin_box.setValue(0)
+        dialog.seconds_spin_box.setValue(seconds)
+        dialog.theme_combo_box.setCurrentIndex(max(dialog.theme_combo_box.findText(theme or ''), 0))
+        dialog.accept()
+    QtCore.QTimer.singleShot(300, answer)
+    action.trigger()
+
+
 def live_title():
     item = Registry().get('live_controller').service_item
     return item and item.title
@@ -171,6 +191,9 @@ def scenario():
     theme.theme_name = 'red'
     theme.background_type = 'solid'
     theme.background_color = '#c80000'
+    themes.save_theme(theme)
+    themes.load_themes()
+    theme.theme_name, theme.background_color = 'blue', '#0000c8'
     themes.save_theme(theme)
     themes.load_themes()
     themes.global_theme = 'red'
@@ -231,11 +254,86 @@ def scenario():
     check(until(lambda: live_title() == 'Welcome', 7), 'it starts at its time', live_title())
     check(abs((scheduler.now() - base).total_seconds() - 5) < 1.5, 'not too early or late', scheduler.now())
     check(until(is_theme, 1.5) and not scheduler.notice.isVisible(), 'it is on the screen at once', pixel())
+    # A countdown, which goes on to the welcome text
+    service_list = Registry().get('service_automation_plugin').service_list
+    choose_countdown(service_list.add_action, 60)
+    choose(4, 'item', 'Welcome')
+    manager.grab().save(str(sandbox / 'service.png'))
+    manager.set_item(4)
+    until(lambda: False, 1.2)
+    # Changed while it runs
+    choose_countdown(service_list.edit_action, 5)
+    live_since, times, colors = time.time(), [], set()
+    script = "document.querySelector('.slides').firstElementChild.innerText"
+    while live_title() != 'Welcome' and time.time() < live_since + 8:
+        live.display.webview.page().runJavaScript(
+            script, lambda text: times.append((time.time(), text)) if text and (
+                not times or times[-1][1] != text) else None)
+        if .5 < time.time() - live_since < 4.5:
+            colors.add(tuple(pixel()))
+            if not (sandbox / 'live.png').exists():
+                live.display.grab().save(str(sandbox / 'live.png'))
+                said['stage'] = live.service_item.to_dict()['slides'][0]['text']
+        until(lambda: False, .03)
+    took = time.time() - live_since
+    said['times'] = times
+    shown = [text.split()[-1] for moment, text in times if 'We start in' in text]
+    shown = shown[shown.index('00:05'):] if '00:05' in shown else shown
+    check(shown[:5] == ['00:05', '00:04', '00:03', '00:02', '00:01'], 'the countdown counts', times)
+    check(4.5 < took < 6.5, 'the welcome text follows at zero', took)
+    # The change of the slides at its start is a transition of OpenLP
+    check(len(colors) == 1, 'without flicker', colors)
+    check(said.get('stage', '').endswith(('00:05', '00:04')), 'the stage view gets the time', said.get('stage'))
     # Back to the video
     manager.set_item(3)
     media.media_play(live)
     until(lambda: live.vlc_media_player.get_time() > 500, 5)
+    # A countdown that starts while the screen is blanked, with a video as the theme's background
+    theme = Theme()
+    theme.theme_name = 'moving'
+    theme.background_type = 'video'
+    theme.background_source = video
+    theme.background_filename = themes.theme_path / 'moving' / video.name
+    themes.save_theme(theme)
+    themes.load_themes()
+    manager.repaint_service_list(4, -1)
+    # Of its own, also with the theme level "Global"
+    choose_countdown(service_list.edit_action, 59, 'blue')
+    manager.set_item(4)
+    check(until(is_blue, 2), 'a countdown has a theme of its own', pixel())
+    choose_countdown(service_list.edit_action, 59, 'red')
+    check(until(is_theme, 2), 'which can be changed while it is live', pixel())
+    choose_countdown(service_list.edit_action, 59)
+    themes.global_theme = 'moving'
+    Registry().get('settings').setValue('media/media auto start', QtCore.Qt.Checked)
+    # Started by hand
+    for hide_mode in (1, 2, 3):
+        manager.set_item(1)
+        live.set_hide_mode(hide_mode)
+        until(lambda: False, .4)
+        manager.set_item(4)
+        check(until(lambda: live.vlc_widget.isVisible() and live.display.isVisible(), 1.5) and
+              live.current_hide_mode is None and live.display.hide_mode is None,
+              f'a countdown shows the screen, which was hidden in way {hide_mode}',
+              [live.current_hide_mode, live.display.hide_mode, live.vlc_widget.isVisible()])
+    # Not the countdown, as an item that is live already does not start over
+    manager.set_item(1)
+    until(lambda: False, .3)
+    live.set_hide_mode(1)
+    began, base = datetime.now(), datetime.now().replace(hour=9, minute=54, second=59)
+    scheduler.last = base
+    ending = __import__(type(scheduler).__module__.replace('schedule', 'ending'), fromlist=['x'])
+    ending.set_start(manager.service_items[1]['service_item'], None)
+    ending.set_start(manager.service_items[4]['service_item'], '09:55')
+    check(until(lambda: 'Countdown' in live_title(), 4), 'a countdown starts at its time', live_title())
+    check(until(lambda: live.vlc_widget.isVisible(), 1), "with the theme's video, though the screen was blanked")
+    check(until(lambda: live.vlc_media_player.get_time() > 300, 3), 'it plays',
+          [live.vlc_media_player.get_time(), live.media_info.is_playing, live.media_info.is_theme_background])
+    Registry().get('settings').setValue('media/media auto start', QtCore.Qt.Unchecked)
     # Stopped by hand, it does not go on
+    manager.set_item(3)
+    media.media_play(live)
+    until(lambda: live.vlc_media_player.get_time() > 500, 5)
     media.on_media_stop()
     until(lambda: False, 2)
     check(not live.media_info.is_playing, 'it stays stopped')

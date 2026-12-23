@@ -22,17 +22,19 @@
 What happens when a service item ends, when it starts, and keeping both in the service file.
 """
 import logging
-import re
 import uuid
 
 from openlp.core.lib.serviceitem import ServiceItem
+
+from .clock import is_time
+from .countdown import KEY as COUNTDOWN_KEY
+from .countdown import Countdown, get_countdown, set_countdown, use_own_theme
 
 log = logging.getLogger(__name__)
 
 # The attributes of a ServiceItem, and the keys in the service file. Do not change them once released.
 KEY = 'auto_advance'
 START_KEY = 'auto_start_at'
-TIME = re.compile(r'([01]\d|2[0-3]):[0-5]\d')
 MAX_SECONDS = 3600
 
 
@@ -101,6 +103,13 @@ def actions_for(item):
     return []
 
 
+def has_own_end(item):
+    """
+    Whether an item ends by itself. Others end when their last slide was shown long enough.
+    """
+    return item.is_media() or get_countdown(item) is not None
+
+
 def get_ending(item):
     """
     :return: The item's ``Ending``, or None.
@@ -129,18 +138,18 @@ def set_start(item, start):
     :param item: The ``ServiceItem``.
     :param start: The time, such as '09:55'. Anything else is no time, as it can come from a service file.
     """
-    setattr(item, START_KEY, start if isinstance(start, str) and TIME.fullmatch(start) else None)
+    setattr(item, START_KEY, start if is_time(start) else None)
 
 
 def keep_in_service_files():
     """
-    Have service items save and load their ending and start, and keep them when they are edited. This stays when the
-    plugin is set to inactive, or saving a service would lose what was chosen.
+    Have service items save and load their ending, start and countdown, and keep the first two when they are edited.
+    This stays when the plugin is set to inactive, or saving a service would lose what was chosen.
     """
     if hasattr(ServiceItem.get_service_repr, KEY):
         return
     original_save, original_load = ServiceItem.get_service_repr, ServiceItem.set_from_service
-    original_merge = ServiceItem.merge
+    original_merge, original_update_theme = ServiceItem.merge, ServiceItem.update_theme
 
     def get_service_repr(self, lite_save):
         data = original_save(self, lite_save)
@@ -149,6 +158,8 @@ def keep_in_service_files():
             data['header'][KEY] = ending.to_dict()
         if get_start(self) is not None:
             data['header'][START_KEY] = get_start(self)
+        if get_countdown(self) is not None:
+            data['header'][COUNTDOWN_KEY] = get_countdown(self).to_dict()
         return data
 
     def set_from_service(self, service_item, *args, **kwargs):
@@ -156,13 +167,24 @@ def keep_in_service_files():
         header = service_item['serviceitem']['header']
         setattr(self, KEY, Ending.from_dict(header.get(KEY)))
         set_start(self, header.get(START_KEY))
+        if self.is_text():
+            set_countdown(self, Countdown.from_dict(header.get(COUNTDOWN_KEY)))
+            if get_countdown(self) is not None:
+                use_own_theme(self)
 
     def merge(self, other):
         original_merge(self, other)
         setattr(self, KEY, get_ending(other))
         set_start(self, get_start(other))
 
+    def update_theme(self, theme):
+        # "Change Item Theme" in the menu of the item
+        original_update_theme(self, theme)
+        if get_countdown(self) is not None:
+            use_own_theme(self)
+
     setattr(get_service_repr, KEY, True)
     ServiceItem.get_service_repr = get_service_repr
     ServiceItem.set_from_service = set_from_service
     ServiceItem.merge = merge
+    ServiceItem.update_theme = update_theme

@@ -178,14 +178,14 @@ def test_about_text():
 
 @patch('songsync.songsyncplugin.DBManager')
 def test_plugin_init(MockedDBManager, settings, state):
-    """The plugin opens its link database, registers its State service and starts inactive"""
+    """The plugin opens its link database, registers its State service and starts active"""
     plugin = SongSyncPlugin()
 
     MockedDBManager.assert_called_once()
     assert MockedDBManager.call_args.args[0] == 'songsync'
     assert plugin.name == 'songsync'
     assert Registry().get('song_sync_plugin') is plugin
-    assert plugin.status == PluginStatus.Inactive
+    assert plugin.status == PluginStatus.Active
     assert not plugin.icon_path.isNull() and plugin.icon is plugin.icon_path
     assert settings.value('songsync/cursor') == 0
 

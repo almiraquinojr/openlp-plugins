@@ -564,8 +564,7 @@ show_next_steps() {
         say '- Interactive Editor: edit a song or custom slides, and choose Interactive at the top right.'
     fi
     if contains "$chosen" songsync; then
-        say '- SongSync, the first time: set it to Active in Settings > Manage Plugins, then enter the server in'
-        say '  Settings > Configure OpenLP > SongSync.'
+        say '- SongSync, the first time: enter the server in Settings > Configure OpenLP > SongSync.'
     fi
     if contains "$chosen" tweaks; then say '- Tweaks: choose them in Settings > Configure OpenLP > Tweaks.'; fi
 }

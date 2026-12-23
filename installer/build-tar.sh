@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds dist/OpenLP-Plugins.tar.gz, with install.sh for macOS and Linux and the plugins it installs.
+# Builds dist/OpenLP-Toolbox.tar.gz, with install.sh for macOS and Linux and the plugins it installs.
 # An output folder other than dist can be given as argument. The environment variable BUILD_DATE sets another date than
 # today's, such as 2026.12.23.1 for a second release on a day.
 set -euo pipefail
@@ -7,7 +7,7 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "${1:-$repo/dist}"
 out=$(cd "${1:-$repo/dist}" && pwd)
-name=OpenLP-Plugins
+name=OpenLP-Toolbox
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
 

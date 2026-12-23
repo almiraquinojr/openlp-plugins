@@ -36,5 +36,5 @@ checksum or version than listed is refused. An update replaces a plugin's folder
 stays and it is tried again when OpenLP closes the next time. A plugin's folder that is a link, such as to a development
 checkout, is left alone.
 
-To try a release from another server, set the environment variable `OPENLP_PLUGINS_RELEASES_URL` to its address, in place
-of `https://github.com/almiraquinojr/openlp-plugins/releases`.
+To try a release from another server, set the environment variable `OPENLP_TOOLBOX_RELEASES_URL` to its address, in place
+of `https://github.com/almiraquinojr/openlp-toolbox/releases`.

@@ -29,7 +29,7 @@ from openlp.core.common.i18n import translate
 from openlp.core.lib.settingstab import SettingsTab
 
 # As in the last release
-README_URL = 'https://github.com/almiraquinojr/openlp-plugins/blob/main/tweaks/README.md'
+README_URL = 'https://github.com/almiraquinojr/openlp-toolbox/blob/main/tweaks/README.md'
 
 
 class TweaksTab(SettingsTab):

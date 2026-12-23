@@ -1,6 +1,6 @@
-; OpenLP Plugins - Windows installer (Inno Setup 6) for the plugins in this repository.
+; OpenLP Toolbox - Windows installer (Inno Setup 6) for the plugins in this repository.
 ;
-; Build from the repository root:   ISCC installer\openlp-plugins.iss
+; Build from the repository root:   ISCC installer\openlp-toolbox.iss
 ; The installer has no version of its own, only the date it was built. The environment variable BUILD_DATE sets another
 ; one, such as 2026.12.23.1 for a second release on a day. The plugins' versions are read from their code.
 ;
@@ -28,7 +28,7 @@
 ;   /OPENLPREGKEY="<key>"    The HKEY_CURRENT_USER key to read the data path from, instead of
 ;                            Software\OpenLP\OpenLP\advanced. For installer-test.ps1.
 
-#define AppName "OpenLP Plugins"
+#define AppName "OpenLP Toolbox"
 #define BuildDate GetEnv("BUILD_DATE")
 #if BuildDate == ""
   #define BuildDate GetDateTimeString('yyyy/mm/dd', '.', ':')
@@ -116,7 +116,7 @@ UsePreviousSetupType=no
 Uninstallable=yes
 UninstallDisplayName={#AppName}
 OutputDir=..\dist
-OutputBaseFilename=OpenLP-Plugins-Setup
+OutputBaseFilename=OpenLP-Toolbox-Setup
 LicenseFile=..\LICENSE
 Compression=lzma2
 SolidCompression=yes
@@ -400,7 +400,7 @@ begin
   Copied := CopyMatching(AddBackslash(DataFolder) + 'songsync', '*', AddBackslash(Target) + 'songsync');
   Copied := Copied + CopyMatching(AddBackslash(DataFolder) + 'songs', 'songs.sqlite*', AddBackslash(Target) + 'songs');
   SaveStringToFile(AddBackslash(Target) + 'README.txt',
-    'Backup made by the OpenLP Plugins installer of {#BuildDate}, before it changed the plugins.' + #13#10 +
+    'Backup made by the OpenLP Toolbox installer of {#BuildDate}, before it changed the plugins.' + #13#10 +
     'Data folder: ' + DataFolder + #13#10 + #13#10 +
     'To restore: close OpenLP, then copy the songsync and songs folders here over the ones in the data folder.' + #13#10,
     False);

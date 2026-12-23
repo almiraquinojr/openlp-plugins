@@ -9,6 +9,7 @@ rebuilt.
 | [Interactive Song Editor](interactive-editor/README.md) | Adds a mode to the song editor with all lyrics as text, next to the slides they make. |
 | [SongSync](songsync/README.md) | Keeps the song libraries of several computers in step, through a [server](songsync/server/README.md). |
 | [WPS Office](wps-office/README.md) | Shows presentations with WPS Office, on computers without PowerPoint. Windows only. |
+| [Plugin Updates](plugin-updates/README.md) | Offers updates of these plugins when OpenLP starts. Comes with any of them. |
 
 ## Install
 
@@ -18,7 +19,7 @@ OpenLP **3.1.7 or a later 3.1.x** is needed, with the Songs plugin enabled.
 and tick the plugins you want. It needs no administrator rights. Windows may show *Windows protected your PC*, because the installer
 is not code-signed: choose *More info* > *Run anyway*.
 
-Download the installer again to update, or run the same one to change your choice: the installed plugins are ticked, and
+OpenLP then [offers updates](plugin-updates/README.md) of the plugins by itself. Run the installer again to change your choice: the installed plugins are ticked, and
 unticking one removes it. A plugin that is already newer than the one in the installer is kept. Songs and settings are always kept. If you used the separate SongSync or Interactive Song Editor
 installers before, this one takes over from them.
 
@@ -40,8 +41,7 @@ tar -xzf OpenLP-Plugins.tar.gz
 bash OpenLP-Plugins/install.sh
 ```
 
-It asks which plugins you want, and does the same as the Windows installer: download it again to update, or run the same
-one to change your choice. Do not use `sudo`. `install.sh --uninstall` removes the plugins, `--show` shows the folders it
+It asks which plugins you want, and does the same as the Windows installer: run it again to change your choice. Do not use `sudo`. `install.sh --uninstall` removes the plugins, `--show` shows the folders it
 uses, and `--help` lists the other options, such as `--data-dir` for a portable OpenLP. For unattended installs, use
 `--unattended`, or `--plugins songselect,interactiveeditor,songsync` with the plugins to have.
 
@@ -50,7 +50,8 @@ The backups are in `~/Library/Application Support/openlp/songsync-backups/` on m
 `--flatpak`. The OpenLP that Debian or Ubuntu comes with can be older than the 3.1.7 the plugins need.
 
 **By hand:** close OpenLP and copy the plugin's folder (`songselect/songselect`,
-`interactive-editor/interactiveeditor`, `songsync/songsync` or `wps-office/wpsoffice`) into OpenLP's community plugins folder:
+`interactive-editor/interactiveeditor`, `songsync/songsync`, `wps-office/wpsoffice` or
+`plugin-updates/pluginupdates`) into OpenLP's community plugins folder:
 
 | OS      | Folder                                                       |
 |---------|--------------------------------------------------------------|
@@ -77,7 +78,7 @@ Each plugin has its own tests, run from its folder:
 
 ```powershell
 $env:QT_QPA_PLATFORM='offscreen'
-foreach ($plugin in 'songselect', 'interactive-editor', 'songsync', 'wps-office') { Push-Location $plugin; ..\.venv\Scripts\python -m pytest; Pop-Location }
+foreach ($plugin in 'songselect', 'interactive-editor', 'songsync', 'wps-office', 'plugin-updates') { Push-Location $plugin; ..\.venv\Scripts\python -m pytest; Pop-Location }
 $env:QT_QPA_PLATFORM=$null
 .venv\Scripts\flake8
 ```
@@ -88,6 +89,8 @@ With OpenLP closed:
   imports a song. `interactive-editor\tests\openlp_session.py` does the same for editing one.
 - `.venv\Scripts\python wps-office\tests\openlp_session.py <presentation>` does so for showing a presentation with WPS
   Office, which must be installed and closed. The show is on the screen for some seconds.
+- `.venv\Scripts\python plugin-updates\tests\openlp_session.py` delivers an update to OpenLP from a server on this computer.
+  With the path of an installed `OpenLP.exe`, it uses that one.
 - `pwsh installer\installer-test.ps1` checks the Windows installer in a temporary folder.
 - `bash installer/install-test.sh` does so for the macOS and Linux installer. It needs one of those, or WSL.
   GitHub only runs it on Linux: after changing `install.sh`, run it on a Mac too.

@@ -40,6 +40,7 @@ $sources = [ordered]@{
     interactiveeditor = "$repo\interactive-editor\interactiveeditor"
     songsync          = "$repo\songsync\songsync"
     wpsoffice         = "$repo\wps-office\wpsoffice"
+    pluginupdates     = "$repo\plugin-updates\pluginupdates"
 }
 $failures = 0
 
@@ -94,7 +95,8 @@ function Invoke-Setup([string[]]$Arguments) {
 }
 
 function Test-Installed([string[]]$Plugins) {
-    <# Exactly these plugins are there, each with exactly the files of the repository #>
+    <# Exactly these plugins and Plugin Updates are there, each with exactly the files of the repository #>
+    $Plugins += 'pluginupdates'
     $folders = @(Get-ChildItem "$contrib\plugins" -Directory -ErrorAction SilentlyContinue | ForEach-Object Name)
     if (Compare-Object @($Plugins | Sort-Object) @($folders | Sort-Object)) {
         Write-Host "        found: $($folders -join ', ')"
@@ -186,7 +188,8 @@ try {
         Set-Content "$contrib\plugins\$plugin\lib\__pycache__\x.pyc" 'bytecode'
         Set-Content "$contrib\plugins\$plugin\lib\new_module.py" '# of a version that came another way'
     }
-    New-Item -ItemType Directory -Force "$contrib\plugins\someone-elses" | Out-Null
+    New-Item -ItemType Directory -Force "$contrib\plugins\someone-elses", "$contrib\updates\previous\songsync" | Out-Null
+    Set-Content "$contrib\updates\previous\songsync\songsyncplugin.py" '# replaced by an update'
     Set-Content "$contrib\plugins\someone-elses\plugin.py" '# not ours'
     $process = Start-Process "$contrib\uninstall\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
     # The uninstaller hands over to a copy of itself in %TEMP%; wait for that to finish too.

@@ -9,6 +9,7 @@
 ;     plugins from: %APPDATA%\openlp\data\contrib\plugins\<plugin>;
 ;   * lets the user choose the plugins. The ones already there are ticked, or all of them on a first install.
 ;     Unticking an installed plugin removes its code;
+;   * adds Plugin Updates to any choice, which offers updates of the plugins in OpenLP;
 ;   * waits for OpenLP to be closed;
 ;   * before copying anything, backs up SongSync's database (<data folder>\songsync\) and OpenLP's song library
 ;     (<data folder>\songs\songs.sqlite) to %APPDATA%\openlp\songsync-backups\<date-time>\, keeping the newest few;
@@ -50,6 +51,7 @@
 #define EditorSource Root + "interactive-editor\interactiveeditor"
 #define SongSyncSource Root + "songsync\songsync"
 #define WpsOfficeSource Root + "wps-office\wpsoffice"
+#define UpdatesSource Root + "plugin-updates\pluginupdates"
 
 ; ReadPluginVersion: sets PluginVersion from the __version__ line in PluginFile
 #define public PluginFile ""
@@ -85,6 +87,9 @@
 #define public PluginFile WpsOfficeSource + "\wpsofficeplugin.py"
 #expr ReadPluginVersion
 #define WpsOfficeVersion PluginVersion
+#define public PluginFile UpdatesSource + "\pluginupdatesplugin.py"
+#expr ReadPluginVersion
+#define UpdatesVersion PluginVersion
 
 [Setup]
 AppId={#AppId}
@@ -114,7 +119,7 @@ VersionInfoVersion={#BuildDate}
 [Messages]
 WizardSelectComponents=Choose Plugins
 SelectComponentsDesc=Which plugins do you want in OpenLP?
-SelectComponentsLabel2=Tick the plugins you want. Unticking an installed plugin removes it; your songs and settings are kept.
+SelectComponentsLabel2=Tick the plugins you want. Unticking an installed plugin removes it; your songs and settings are kept. OpenLP will tell you when there are updates.
 NoUninstallWarningTitle=Remove Plugins
 NoUninstallWarning=These plugins are installed and will be removed:%n%n%1%n%nYour songs and settings are kept. Do you want to continue?
 
@@ -141,12 +146,16 @@ Type: filesandordirs; Name: "{app}\plugins\songsync\__pycache__"; Check: Removes
 Type: files; Name: "{app}\plugins\wpsoffice\*.py"; Check: RemovesCode('wpsoffice')
 Type: filesandordirs; Name: "{app}\plugins\wpsoffice\lib"; Check: RemovesCode('wpsoffice')
 Type: filesandordirs; Name: "{app}\plugins\wpsoffice\__pycache__"; Check: RemovesCode('wpsoffice')
+Type: files; Name: "{app}\plugins\pluginupdates\*.py"; Check: RemovesCode('pluginupdates')
+Type: filesandordirs; Name: "{app}\plugins\pluginupdates\lib"; Check: RemovesCode('pluginupdates')
+Type: filesandordirs; Name: "{app}\plugins\pluginupdates\__pycache__"; Check: RemovesCode('pluginupdates')
 
 [Files]
 Source: "{#SongSelectSource}\*"; DestDir: "{app}\plugins\songselect"; Components: songselect; Check: RemovesCode('songselect'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
 Source: "{#EditorSource}\*"; DestDir: "{app}\plugins\interactiveeditor"; Components: interactiveeditor; Check: RemovesCode('interactiveeditor'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
 Source: "{#SongSyncSource}\*"; DestDir: "{app}\plugins\songsync"; Components: songsync; Check: RemovesCode('songsync'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
 Source: "{#WpsOfficeSource}\*"; DestDir: "{app}\plugins\wpsoffice"; Components: wpsoffice; Check: RemovesCode('wpsoffice'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
+Source: "{#UpdatesSource}\*"; DestDir: "{app}\plugins\pluginupdates"; Components: songselect or interactiveeditor or songsync or wpsoffice; Check: RemovesCode('pluginupdates'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
 
 [UninstallDelete]
 ; Everything a plugin has, not only what this installer put there: also byte code OpenLP's Python wrote, and the files
@@ -167,6 +176,12 @@ Type: files; Name: "{app}\plugins\wpsoffice\*.py"
 Type: filesandordirs; Name: "{app}\plugins\wpsoffice\lib"
 Type: filesandordirs; Name: "{app}\plugins\wpsoffice\__pycache__"
 Type: dirifempty; Name: "{app}\plugins\wpsoffice"
+Type: files; Name: "{app}\plugins\pluginupdates\*.py"
+Type: filesandordirs; Name: "{app}\plugins\pluginupdates\lib"
+Type: filesandordirs; Name: "{app}\plugins\pluginupdates\__pycache__"
+Type: dirifempty; Name: "{app}\plugins\pluginupdates"
+; Downloaded updates, and what they replaced
+Type: filesandordirs; Name: "{app}\updates"
 
 [Code]
 const
@@ -473,6 +488,7 @@ begin
     'interactiveeditor': Result := '{#EditorVersion}';
     'songsync': Result := '{#SongSyncVersion}';
     'wpsoffice': Result := '{#WpsOfficeVersion}';
+    'pluginupdates': Result := '{#UpdatesVersion}';
   end;
 end;
 
@@ -488,7 +504,11 @@ end;
 { Whether to remove the installed code: to replace it, or because the plugin was unticked }
 function RemovesCode(Name: String): Boolean;
 begin
-  Result := not (WizardIsComponentSelected(Name) and IsNewerInstalled(Name));
+  { Plugin Updates is no choice of its own: it comes with any other }
+  if Name = 'pluginupdates' then
+    Result := not (WizardIsComponentSelected('songselect or interactiveeditor or songsync or wpsoffice') and IsNewerInstalled(Name))
+  else
+    Result := not (WizardIsComponentSelected(Name) and IsNewerInstalled(Name));
 end;
 
 { Makes a text name the version a plugin will have, which is the installed one if that is newer }
@@ -585,6 +605,7 @@ begin
     RetireOldInstaller('interactiveeditor', '{#OldEditorId}');
     RemoveDir(ExpandConstant('{app}\plugins\songselect'));
     RemoveDir(ExpandConstant('{app}\plugins\wpsoffice'));
+    RemoveDir(ExpandConstant('{app}\plugins\pluginupdates'));
   end;
 end;
 

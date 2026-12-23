@@ -88,11 +88,13 @@ source_of() {
         songselect) echo "$repo/songselect/songselect" ;;
         interactiveeditor) echo "$repo/interactive-editor/interactiveeditor" ;;
         songsync) echo "$repo/songsync/songsync" ;;
+        pluginupdates) echo "$repo/plugin-updates/pluginupdates" ;;
     esac
 }
-# Exactly these plugins are there, each with exactly the files of the repository
+# Exactly these plugins and Plugin Updates are there, each with exactly the files of the repository
 has_exactly() {
     local name
+    set -- "$@" pluginupdates
     same "$(ls -A "$contrib/plugins" | sort | tr '\n' ' ')" "$(printf '%s\n' "$@" | sort | tr '\n' ' ')" || return 1
     same "$(ls -A "$contrib")" plugins || return 1
     for name in "$@"; do
@@ -368,7 +370,8 @@ check 'the checkout is kept' test -f "$sandbox/checkout/songsync/songsyncplugin.
 echo 'Uninstall'
 run --plugins songselect,songsync
 add_leftovers songsync
-mkdir -p "$contrib/plugins/someone-elses"
+mkdir -p "$contrib/plugins/someone-elses" "$contrib/updates/previous/songsync"
+echo '# replaced by an update' >"$contrib/updates/previous/songsync/songsyncplugin.py"
 echo '# not ours' >"$contrib/plugins/someone-elses/plugin.py"
 before=$(backup_count)
 run --uninstall --unattended

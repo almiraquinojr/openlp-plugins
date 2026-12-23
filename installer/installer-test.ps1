@@ -42,7 +42,7 @@ $sources = [ordered]@{
     wpsoffice         = "$repo\wps-office\wpsoffice"
     serviceautomation = "$repo\service-automation\serviceautomation"
     tweaks            = "$repo\tweaks\tweaks"
-    pluginupdates     = "$repo\plugin-updates\pluginupdates"
+    toolboxupdates    = "$repo\toolbox-updates\toolboxupdates"
 }
 $failures = 0
 
@@ -97,8 +97,8 @@ function Invoke-Setup([string[]]$Arguments) {
 }
 
 function Test-Installed([string[]]$Plugins) {
-    <# Exactly these plugins and Plugin Updates are there, each with exactly the files of the repository #>
-    $Plugins += 'pluginupdates'
+    <# Exactly these plugins and Toolbox Updates are there, each with exactly the files of the repository #>
+    $Plugins += 'toolboxupdates'
     $folders = @(Get-ChildItem "$contrib\plugins" -Directory -ErrorAction SilentlyContinue | ForEach-Object Name)
     if (Compare-Object @($Plugins | Sort-Object) @($folders | Sort-Object)) {
         Write-Host "        found: $($folders -join ', ')"

@@ -11,7 +11,7 @@ set -euo pipefail
 
 readonly PLUGINS='songselect interactiveeditor songsync serviceautomation tweaks'
 # Comes with any choice: it offers updates of the plugins in OpenLP
-readonly UPDATER=pluginupdates
+readonly UPDATER=toolboxupdates
 readonly MAX_BACKUPS=5
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 readonly HERE
@@ -55,7 +55,7 @@ title_of() {
         songsync) echo 'SongSync' ;;
         serviceautomation) echo 'Service Automation' ;;
         tweaks) echo 'Tweaks' ;;
-        "$UPDATER") echo 'Plugin Updates' ;;
+        "$UPDATER") echo 'Toolbox Updates' ;;
     esac
 }
 
@@ -80,7 +80,7 @@ source_of() {
         songsync) echo "$HERE/../songsync/songsync" ;;
         serviceautomation) echo "$HERE/../service-automation/serviceautomation" ;;
         tweaks) echo "$HERE/../tweaks/tweaks" ;;
-        "$UPDATER") echo "$HERE/../plugin-updates/pluginupdates" ;;
+        "$UPDATER") echo "$HERE/../toolbox-updates/toolboxupdates" ;;
     esac
 }
 

@@ -8,7 +8,7 @@ name: Installers
 on:
   push:
     branches: [main]
-    paths: ['songselect/**', 'interactive-editor/**', 'songsync/**', 'wps-office/**', 'service-automation/**', 'tweaks/**', 'plugin-updates/**', 'installer/**', 'requirements-dev.txt', 'LICENSE', '.github/workflows/installer.yml']
+    paths: ['songselect/**', 'interactive-editor/**', 'songsync/**', 'wps-office/**', 'service-automation/**', 'tweaks/**', 'toolbox-updates/**', 'installer/**', 'requirements-dev.txt', 'LICENSE', '.github/workflows/installer.yml']
   pull_request:   # Always, also for other files: the branches only take pull requests that passed
   workflow_dispatch:
     inputs:
@@ -112,7 +112,7 @@ jobs:
           REQUIRE_QT: 1
         run: bash installer/install-test.sh
 
-      - name: Build the archive, and the updates for Plugin Updates
+      - name: Build the archive, and the updates for Toolbox Updates
         run: |
           bash installer/build-tar.sh
           python3 installer/build_updates.py
@@ -149,12 +149,12 @@ jobs:
       - name: Test the plugins
         run: |
           failed=0
-          for plugin in songselect interactive-editor songsync service-automation tweaks plugin-updates; do
+          for plugin in songselect interactive-editor songsync service-automation tweaks toolbox-updates; do
             (cd "$plugin" && python -m pytest) || failed=1
           done
           exit $failed
 
-  # The other plugins are the same on every system; this one is only for Windows. Plugin Updates is tested here too, as
+  # The other plugins are the same on every system; this one is only for Windows. Toolbox Updates is tested here too, as
   # replacing files is different on Windows.
   wps-office:
     runs-on: windows-latest
@@ -177,8 +177,8 @@ jobs:
         working-directory: wps-office
         run: python -m pytest
 
-      - name: Test Plugin Updates
-        working-directory: plugin-updates
+      - name: Test Toolbox Updates
+        working-directory: toolbox-updates
         run: python -m pytest
 
   release:

@@ -9,7 +9,7 @@
 ;     plugins from: %APPDATA%\openlp\data\contrib\plugins\<plugin>;
 ;   * lets the user choose the plugins. The ones already there are ticked, or all of them on a first install.
 ;     Unticking an installed plugin removes its code;
-;   * adds Plugin Updates to any choice, which offers updates of the plugins in OpenLP;
+;   * adds Toolbox Updates to any choice, which offers updates of the plugins in OpenLP;
 ;   * waits for OpenLP to be closed;
 ;   * before copying anything, backs up SongSync's database (<data folder>\songsync\) and OpenLP's song library
 ;     (<data folder>\songs\songs.sqlite) to %APPDATA%\openlp\songsync-backups\<date-time>\, keeping the newest few;
@@ -53,7 +53,7 @@
 #define WpsOfficeSource Root + "wps-office\wpsoffice"
 #define ServiceAutomationSource Root + "service-automation\serviceautomation"
 #define TweaksSource Root + "tweaks\tweaks"
-#define UpdatesSource Root + "plugin-updates\pluginupdates"
+#define UpdatesSource Root + "toolbox-updates\toolboxupdates"
 
 ; ReadPluginVersion: sets PluginVersion from the __version__ line in PluginFile
 #define public PluginFile ""
@@ -95,7 +95,7 @@
 #define public PluginFile TweaksSource + "\tweaksplugin.py"
 #expr ReadPluginVersion
 #define TweaksVersion PluginVersion
-#define public PluginFile UpdatesSource + "\pluginupdatesplugin.py"
+#define public PluginFile UpdatesSource + "\toolboxupdatesplugin.py"
 #expr ReadPluginVersion
 #define UpdatesVersion PluginVersion
 
@@ -162,9 +162,9 @@ Type: filesandordirs; Name: "{app}\plugins\serviceautomation\lib"; Check: Remove
 Type: filesandordirs; Name: "{app}\plugins\tweaks\lib"; Check: RemovesCode('tweaks')
 Type: filesandordirs; Name: "{app}\plugins\serviceautomation\__pycache__"; Check: RemovesCode('serviceautomation')
 Type: filesandordirs; Name: "{app}\plugins\tweaks\__pycache__"; Check: RemovesCode('tweaks')
-Type: files; Name: "{app}\plugins\pluginupdates\*.py"; Check: RemovesCode('pluginupdates')
-Type: filesandordirs; Name: "{app}\plugins\pluginupdates\lib"; Check: RemovesCode('pluginupdates')
-Type: filesandordirs; Name: "{app}\plugins\pluginupdates\__pycache__"; Check: RemovesCode('pluginupdates')
+Type: files; Name: "{app}\plugins\toolboxupdates\*.py"; Check: RemovesCode('toolboxupdates')
+Type: filesandordirs; Name: "{app}\plugins\toolboxupdates\lib"; Check: RemovesCode('toolboxupdates')
+Type: filesandordirs; Name: "{app}\plugins\toolboxupdates\__pycache__"; Check: RemovesCode('toolboxupdates')
 
 [Files]
 Source: "{#SongSelectSource}\*"; DestDir: "{app}\plugins\songselect"; Components: songselect; Check: RemovesCode('songselect'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
@@ -173,7 +173,7 @@ Source: "{#SongSyncSource}\*"; DestDir: "{app}\plugins\songsync"; Components: so
 Source: "{#WpsOfficeSource}\*"; DestDir: "{app}\plugins\wpsoffice"; Components: wpsoffice; Check: RemovesCode('wpsoffice'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
 Source: "{#ServiceAutomationSource}\*"; DestDir: "{app}\plugins\serviceautomation"; Components: serviceautomation; Check: RemovesCode('serviceautomation'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
 Source: "{#TweaksSource}\*"; DestDir: "{app}\plugins\tweaks"; Components: tweaks; Check: RemovesCode('tweaks'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
-Source: "{#UpdatesSource}\*"; DestDir: "{app}\plugins\pluginupdates"; Components: songselect or interactiveeditor or songsync or wpsoffice or serviceautomation or tweaks; Check: RemovesCode('pluginupdates'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
+Source: "{#UpdatesSource}\*"; DestDir: "{app}\plugins\toolboxupdates"; Components: songselect or interactiveeditor or songsync or wpsoffice or serviceautomation or tweaks; Check: RemovesCode('toolboxupdates'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
 
 [UninstallDelete]
 ; Everything a plugin has, not only what this installer put there: also byte code OpenLP's Python wrote, and the files
@@ -202,10 +202,10 @@ Type: filesandordirs; Name: "{app}\plugins\serviceautomation\__pycache__"
 Type: filesandordirs; Name: "{app}\plugins\tweaks\__pycache__"
 Type: dirifempty; Name: "{app}\plugins\serviceautomation"
 Type: dirifempty; Name: "{app}\plugins\tweaks"
-Type: files; Name: "{app}\plugins\pluginupdates\*.py"
-Type: filesandordirs; Name: "{app}\plugins\pluginupdates\lib"
-Type: filesandordirs; Name: "{app}\plugins\pluginupdates\__pycache__"
-Type: dirifempty; Name: "{app}\plugins\pluginupdates"
+Type: files; Name: "{app}\plugins\toolboxupdates\*.py"
+Type: filesandordirs; Name: "{app}\plugins\toolboxupdates\lib"
+Type: filesandordirs; Name: "{app}\plugins\toolboxupdates\__pycache__"
+Type: dirifempty; Name: "{app}\plugins\toolboxupdates"
 ; Downloaded updates, and what they replaced
 Type: filesandordirs; Name: "{app}\updates"
 
@@ -516,7 +516,7 @@ begin
     'wpsoffice': Result := '{#WpsOfficeVersion}';
     'serviceautomation': Result := '{#ServiceAutomationVersion}';
     'tweaks': Result := '{#TweaksVersion}';
-    'pluginupdates': Result := '{#UpdatesVersion}';
+    'toolboxupdates': Result := '{#UpdatesVersion}';
   end;
 end;
 
@@ -532,8 +532,8 @@ end;
 { Whether to remove the installed code: to replace it, or because the plugin was unticked }
 function RemovesCode(Name: String): Boolean;
 begin
-  { Plugin Updates is no choice of its own: it comes with any other }
-  if Name = 'pluginupdates' then
+  { Toolbox Updates is no choice of its own: it comes with any other }
+  if Name = 'toolboxupdates' then
     Result := not (WizardIsComponentSelected('songselect or interactiveeditor or songsync or wpsoffice or serviceautomation or tweaks') and IsNewerInstalled(Name))
   else
     Result := not (WizardIsComponentSelected(Name) and IsNewerInstalled(Name));
@@ -641,7 +641,7 @@ begin
     RemoveDir(ExpandConstant('{app}\plugins\wpsoffice'));
     RemoveDir(ExpandConstant('{app}\plugins\serviceautomation'));
     RemoveDir(ExpandConstant('{app}\plugins\tweaks'));
-    RemoveDir(ExpandConstant('{app}\plugins\pluginupdates'));
+    RemoveDir(ExpandConstant('{app}\plugins\toolboxupdates'));
   end;
 end;
 

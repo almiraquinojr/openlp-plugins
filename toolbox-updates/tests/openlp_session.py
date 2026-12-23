@@ -21,7 +21,7 @@
 """
 Delivers an update to a real OpenLP: from a server on this computer, through the plugin's window, to the next start.
 
-    python plugin-updates/tests/openlp_session.py [OpenLP.exe]
+    python toolbox-updates/tests/openlp_session.py [OpenLP.exe]
 
 It uses the OpenLP checkout of the tests, or the installed OpenLP given, with its own temporary data folder and
 settings, so it does not touch the installed plugins. OpenLP must not be running. It takes about 30 seconds.
@@ -83,7 +83,7 @@ def finish():
 
 def window():
     dialog = QtWidgets.QApplication.activeModalWidget()
-    return dialog if dialog is not None and dialog.objectName() == 'PluginUpdatesDialog' else None
+    return dialog if dialog is not None and dialog.objectName() == 'ToolboxUpdatesDialog' else None
 
 
 def row(dialog, title):
@@ -106,7 +106,7 @@ def drive():
             state['said']['running'] = plugin.version
             state['said']['new code'] = any(name.endswith('songselect.lib.brand_new') for name in sys.modules)
             if os.environ['SESSION_RUN'] == '2':
-                Registry().get('plugin_updates_plugin').check_action.trigger()
+                Registry().get('toolbox_updates_plugin').check_action.trigger()
             state['step'] = 1
         elif state['step'] == 1 and dialog:
             state['said']['offered'] = row(dialog, 'SongSelect in Your Browser')
@@ -188,7 +188,7 @@ def deliver(sandbox, command):
     contrib = sandbox / 'home' / 'openlp' / 'data' / 'contrib'
     for plugin_file in PLUGIN_FILES:
         package = (REPO / plugin_file).parent
-        if package.name in ('songselect', 'pluginupdates'):
+        if package.name in ('songselect', 'toolboxupdates'):
             shutil.copytree(package, contrib / 'plugins' / package.name, ignore=shutil.ignore_patterns('__pycache__'))
     (contrib / 'plugins' / 'driver').mkdir()
     (contrib / 'plugins' / 'driver' / 'driverplugin.py').write_text(DRIVER)

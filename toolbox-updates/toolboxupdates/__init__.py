@@ -19,5 +19,5 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>. #
 ##########################################################################
 """
-The parts of the Plugin Updates plugin.
+Toolbox Updates: a community plugin that keeps the other plugins of its repository, and itself, up to date.
 """

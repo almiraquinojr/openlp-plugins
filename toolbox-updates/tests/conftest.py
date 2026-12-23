@@ -19,7 +19,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>. #
 ##########################################################################
 """
-Test fixtures for the Plugin Updates plugin.
+Test fixtures for the Toolbox Updates plugin.
 
 The tests run against OpenLP's own code: the OpenLP 3.1.x checkout in ``.openlp`` at the root, or the one named by the
 ``OPENLP_SRC`` environment variable. The fixtures below are trimmed copies of the ones in OpenLP's

@@ -15,7 +15,7 @@ mkdir -p "$work/$name/plugins"
 cp "$repo/installer/install.sh" "$repo/LICENSE" "$work/$name/"
 echo "${BUILD_DATE:-$(date +%Y.%m.%d)}" >"$work/$name/BUILD_DATE"
 cp -R "$repo/songselect/songselect" "$repo/interactive-editor/interactiveeditor" "$repo/songsync/songsync" \
-    "$repo/service-automation/serviceautomation" "$repo/tweaks/tweaks" "$repo/plugin-updates/pluginupdates" "$work/$name/plugins/"
+    "$repo/service-automation/serviceautomation" "$repo/tweaks/tweaks" "$repo/toolbox-updates/toolboxupdates" "$work/$name/plugins/"
 find "$work/$name" -name __pycache__ -type d -prune -exec rm -rf {} +
 find "$work/$name" -name '*.pyc' -exec rm -f {} +
 find "$work/$name" -type f -exec chmod 644 {} +

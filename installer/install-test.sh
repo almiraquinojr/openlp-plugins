@@ -90,13 +90,13 @@ source_of() {
         songsync) echo "$repo/songsync/songsync" ;;
         serviceautomation) echo "$repo/service-automation/serviceautomation" ;;
         tweaks) echo "$repo/tweaks/tweaks" ;;
-        pluginupdates) echo "$repo/plugin-updates/pluginupdates" ;;
+        toolboxupdates) echo "$repo/toolbox-updates/toolboxupdates" ;;
     esac
 }
-# Exactly these plugins and Plugin Updates are there, each with exactly the files of the repository
+# Exactly these plugins and Toolbox Updates are there, each with exactly the files of the repository
 has_exactly() {
     local name
-    set -- "$@" pluginupdates
+    set -- "$@" toolboxupdates
     same "$(ls -A "$contrib/plugins" | sort | tr '\n' ' ')" "$(printf '%s\n' "$@" | sort | tr '\n' ' ')" || return 1
     same "$(ls -A "$contrib")" plugins || return 1
     for name in "$@"; do

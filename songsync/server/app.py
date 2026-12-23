@@ -49,6 +49,8 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Flask, Response, g, jsonify, redirect, request, session
 
+import lyricsdiff
+
 DB_PATH = os.environ.get('SONGSYNC_DB', '/data/songsync.sqlite')
 API_TOKEN = os.environ.get('SONGSYNC_TOKEN', '')
 # '1' allows an empty or short token, for a server only reachable from this computer or the local network.
@@ -123,6 +125,18 @@ CREATE TABLE IF NOT EXISTS tokens (
     last_used_at TEXT,
     revoked_at TEXT
 );
+-- What each push did to each song, with the versions before and after. Conflicts keep no version: nothing was stored.
+CREATE TABLE IF NOT EXISTS song_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sync_id INTEGER NOT NULL,
+    song_uuid TEXT NOT NULL,
+    action TEXT NOT NULL,
+    title TEXT NOT NULL,
+    old_title TEXT,
+    old_openlyrics TEXT,
+    new_openlyrics TEXT
+);
+CREATE INDEX IF NOT EXISTS song_history_sync ON song_history (sync_id);
 CREATE UNIQUE INDEX IF NOT EXISTS tokens_active_name ON tokens (name COLLATE NOCASE) WHERE revoked_at IS NULL;
 """
 
@@ -458,6 +472,21 @@ def song_json(row, with_lyrics=True):
     return data
 
 
+def history_entry(status, row, song, song_uuid, title):
+    """
+    The song_history values, after sync_id, for a pushed song that was stored or refused. ``row`` is the song as it
+    was stored before the push, or None.
+    """
+    if status == 'conflict':
+        return song_uuid, 'conflict', title, None, None, None
+    if status == 'created':
+        return song_uuid, 'added', title, None, None, song['openlyrics']
+    if song.get('deleted'):
+        return song_uuid, 'deleted', title, row['title'], row['openlyrics'], None
+    action = 'restored' if row['deleted'] else 'edited'
+    return song_uuid, action, title, row['title'], row['openlyrics'], song['openlyrics']
+
+
 @app.get('/health')
 def health():
     db = get_db()
@@ -494,6 +523,7 @@ def sync_songs():
     instance = str(body.get('instance') or '')[:100] or None
     db = get_db()
     results = []
+    history = []
     counts = {'created': 0, 'updated': 0, 'unchanged': 0, 'conflict': 0}
     db.execute('BEGIN IMMEDIATE')
     try:
@@ -537,11 +567,15 @@ def sync_songs():
             stored_title = row['title'] if row is not None and (deleting or status == 'conflict') else \
                 song.get('title')
             results.append({'uuid': song_uuid, 'status': status, 'revision': revision, 'title': stored_title})
-        db.execute('INSERT INTO syncs (received_at, instance, client, version, song_count, created, updated, '
-                   'unchanged, conflicts, token_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                   (now, instance, str(body.get('client', ''))[:100], str(body.get('version', ''))[:50],
-                    len(body['songs']), counts['created'], counts['updated'], counts['unchanged'], counts['conflict'],
-                    g.computer))
+            if status != 'unchanged':
+                history.append(history_entry(status, row, song, song_uuid, stored_title))
+        sync_id = db.execute(
+            'INSERT INTO syncs (received_at, instance, client, version, song_count, created, updated, unchanged, '
+            'conflicts, token_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            (now, instance, str(body.get('client', ''))[:100], str(body.get('version', ''))[:50], len(body['songs']),
+             counts['created'], counts['updated'], counts['unchanged'], counts['conflict'], g.computer)).lastrowid
+        db.executemany('INSERT INTO song_history (sync_id, song_uuid, action, title, old_title, old_openlyrics, '
+                       'new_openlyrics) VALUES (?, ?, ?, ?, ?, ?, ?)', [(sync_id, *entry) for entry in history])
         db.execute('COMMIT')
     except Exception:
         db.execute('ROLLBACK')
@@ -591,10 +625,11 @@ def get_song(song_uuid):
 
 PAGE_CSS = """
 :root{color-scheme:light dark;--fg:#1f1f1f;--muted:#5e5e5e;--line:#d9d9d9;--bg:#f6f6f4;--card:#fff;--accent:#1f1f1f;
---on-accent:#fff;--danger:#a32d2d;--ok-bg:#eaf3de;--ok:#27500a;--warn-bg:#faeeda;--warn:#633806;--soft:#efefef}
+--on-accent:#fff;--danger:#a32d2d;--ok-bg:#eaf3de;--ok:#27500a;--warn-bg:#faeeda;--warn:#633806;--soft:#efefef;
+--info-bg:#e6f1fb;--info:#0c447c;--bad-bg:#fcebeb;--bad:#791f1f}
 @media (prefers-color-scheme:dark){:root{--fg:#ececec;--muted:#a8a8a8;--line:#3a3a3a;--bg:#161616;--card:#1f1f1f;
 --accent:#ececec;--on-accent:#161616;--danger:#f09595;--ok-bg:#27500a;--ok:#c0dd97;--warn-bg:#633806;--warn:#fac775;
---soft:#2c2c2c}}
+--soft:#2c2c2c;--info-bg:#0c447c;--info:#b5d4f4;--bad-bg:#791f1f;--bad:#f7c1c1}}
 *{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;color:var(--fg);background:var(--bg)}
 header{display:flex;align-items:center;gap:1rem;padding:.8rem 1.5rem;border-bottom:1px solid var(--line);
 background:var(--card)}header strong{font-weight:600;margin-right:auto}
@@ -627,6 +662,31 @@ border-bottom:1px solid var(--line);vertical-align:top}th{font-weight:600;color:
 .token{display:flex;gap:.5rem;align-items:center;background:var(--soft);border-radius:8px;padding:.6rem .8rem;
 margin:1rem 0}.token code{flex:1;word-break:break-all;font-size:.95rem}
 .actions{display:flex;gap:.5rem;justify-content:flex-end;margin-top:1rem}.actions form{margin:0}
+.pill.edit{background:var(--info-bg);color:var(--info)}.pill.bad{background:var(--bad-bg);color:var(--bad)}
+.pill.warn{background:var(--warn-bg);color:var(--warn)}
+.push{border-top:1px solid var(--line)}.push:last-of-type{border-bottom:1px solid var(--line)}
+summary{cursor:pointer;padding:.7rem 0;overflow-wrap:anywhere}.push>div{padding:0 0 .8rem 1.1rem}.push p{margin:.2rem 0}
+.song{display:flex;flex-wrap:wrap;gap:.15rem .6rem;align-items:baseline;padding:.4rem 0;overflow-wrap:anywhere}
+summary.song::before{content:"\\25B8";color:var(--muted)}details[open]>summary.song::before{content:"\\25BE"}
+summary.song{list-style:none}summary.song::-webkit-details-marker{display:none}
+.edits{border-left:2px solid var(--line);margin:.1rem 0 .6rem .3rem;padding-left:.9rem;overflow-wrap:anywhere}
+.edits p{margin:.15rem 0}
+del{background:var(--bad-bg);color:var(--bad)}ins{background:var(--ok-bg);color:var(--ok);text-decoration:none}
+@media (max-width:640px){
+header{flex-wrap:wrap;gap:0 1rem;padding:.5rem 1rem}nav{flex-wrap:wrap;gap:0 1.25rem}
+nav a,nav button.link{display:inline-flex;align-items:center;min-height:44px}
+main{margin:.75rem auto;padding:0 .75rem}.card{padding:1rem}.narrow{margin:.75rem auto}
+button:not(.link),.button{min-height:44px}input[type=text],input[type=password]{font-size:16px;min-height:44px}
+.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+form.add{flex-direction:column;align-items:stretch}form.add .spacer{display:none}form.add button{width:100%}
+.token{flex-direction:column;align-items:stretch}.pager .button{flex:1;text-align:center}.pager{display:flex;gap:.5rem}
+.actions>*{flex:1;text-align:center}.actions button{width:100%}
+table,tbody,tr,td{display:block}tr.head,td.wide{display:none}tr{padding:.6rem 0;border-bottom:1px solid var(--line)}
+td{border:0;padding:.1rem 0;overflow-wrap:anywhere}td:empty{display:none}td.name{font-weight:600}
+td[data-label]::before{content:attr(data-label) ": ";color:var(--muted)}
+td a.danger{display:inline-flex;align-items:center;min-height:44px}
+.push>div{padding-left:.25rem}summary{padding:.8rem 0}.song{padding:.65rem 0}
+}
 """
 
 PAGE_JS = """
@@ -667,6 +727,10 @@ def short_time(value):
         return value
 
 
+# The pages that may be open without the admin pages, by their function's name.
+OVERVIEW_ENDPOINTS = ('songs_page', 'changes_page', 'push_page')
+
+
 def html_page(title, body, status=200, signed_in=False):
     """
     A page with a strict content policy: only its own style and script run, and no other site may show it in a
@@ -674,7 +738,7 @@ def html_page(title, body, status=200, signed_in=False):
     """
     nonce = secrets.token_urlsafe(16)
     links = []
-    if OVERVIEW_ENABLED and (signed_in or (not ADMIN_ENABLED and request.path in ('/', '/changes'))):
+    if OVERVIEW_ENABLED and (signed_in or (not ADMIN_ENABLED and request.endpoint in OVERVIEW_ENDPOINTS)):
         links += [('/', 'Songs'), ('/changes', 'Changes')]
     if signed_in:
         links.append(('/admin', 'Computers'))
@@ -815,8 +879,9 @@ def computers_page(message='', status=200, name=''):
     active = sum(1 for row in rows if row['revoked_at'] is None)
     shared_state, notice = shared_token_notice(db)
     table_rows = ''.join(
-        f'<tr><td>{html.escape(row["name"])}</td><td>{short_time(row["created_at"])}</td>'
-        f'<td>{short_time(row["last_used_at"])}</td>'
+        f'<tr><td class="name">{html.escape(row["name"])}</td>'
+        f'<td data-label="Created">{short_time(row["created_at"])}</td>'
+        f'<td data-label="Last used">{short_time(row["last_used_at"])}</td>'
         + ('<td><span class="pill ok">Active</span></td>'
            f'<td><a class="danger" href="/admin/computers/{row["id"]}/revoke">Revoke</a></td>'
            if row['revoked_at'] is None else
@@ -829,11 +894,13 @@ def computers_page(message='', status=200, name=''):
 <div class="metric"><span>Revoked</span><b>{len(rows) - active}</b></div>
 <div class="metric"><span>Shared token sync</span><b>{shared_state}</b></div></div>
 {notice}
-<table><tr><th>Computer</th><th>Created</th><th>Last used</th><th>Status</th><th></th></tr>{table_rows}</table>
+<table><tr class="head"><th>Computer</th><th>Created</th><th>Last used</th><th>Status</th><th></th></tr>
+{table_rows}</table>
 <form class="add" method="post" action="/admin/computers"><input type="hidden" name="csrf" value="{csrf_token()}">
 <div><label for="name">New computer</label><input id="name" name="name" type="text" maxlength="{MAX_COMPUTER_NAME}"
 placeholder="Youth room laptop" value="{html.escape(name)}" required>{problem}</div>
-<div><label>&nbsp;</label><button type="submit" class="primary">Add computer</button></div></form></section>"""
+<div><label class="spacer">&nbsp;</label>
+<button type="submit" class="primary">Add computer</button></div></form></section>"""
     return html_page('Computers', body, status, signed_in=True)
 
 
@@ -898,6 +965,8 @@ def admin_revoke(token_id):
 
 
 CHANGES_PER_PAGE = 50
+# Songs listed under each push on the Changes page. A push with more links to a page of its own.
+SONGS_PER_PUSH = 10
 
 
 def overview_refusal():
@@ -922,52 +991,161 @@ def songs_page():
     songs = db.execute('SELECT * FROM songs ORDER BY title COLLATE NOCASE').fetchall()
     deleted = sum(1 for row in songs if row['deleted'])
     song_rows = ''.join(
-        f'<tr class="{"deleted" if row["deleted"] else ""}"><td>{html.escape(row["title"])}'
-        f'{" <em>(deleted)</em>" if row["deleted"] else ""}</td><td>{row["revision"]}</td>'
-        f'<td>{html.escape(row["last_modified"] or "")}</td><td>{html.escape(row["pushed_by"] or "")}</td>'
-        f'<td>{short_time(row["received_at"])}</td><td><code class="small">{row["uuid"]}</code></td></tr>'
+        f'<tr class="{"deleted" if row["deleted"] else ""}"><td class="name">{html.escape(row["title"])}'
+        f'{" <em>(deleted)</em>" if row["deleted"] else ""}</td>'
+        f'<td class="wide" data-label="Revision">{row["revision"]}</td>'
+        f'<td data-label="Last modified">{html.escape(row["last_modified"] or "")}</td>'
+        f'<td data-label="Last pushed by">{html.escape(row["pushed_by"] or "")}</td>'
+        f'<td data-label="Received">{short_time(row["received_at"])}</td>'
+        f'<td class="wide" data-label="UUID"><code class="small">{row["uuid"]}</code></td></tr>'
         for row in songs) or '<tr><td colspan="6" class="muted">No songs yet.</td></tr>'
     body = f"""<section class="card"><h1>Songs</h1>
 <p class="muted">{len(songs) - deleted} songs, {deleted} deleted &middot; latest revision {current_cursor(db)}
 &middot; protocol v{PROTOCOL_VERSION}</p>
-<table><tr><th>Title</th><th>Revision</th><th>Last modified</th><th>Last pushed by</th><th>Received</th>
+<table><tr class="head"><th>Title</th><th>Revision</th><th>Last modified</th><th>Last pushed by</th><th>Received</th>
 <th>UUID</th></tr>{song_rows}</table></section>"""
     return html_page('Songs', body, signed_in=ADMIN_ENABLED)
 
 
+def plural(count, noun='song'):
+    return f'{count} {noun}{"" if count == 1 else "s"}'
+
+
+# How each action in song_history is shown: the label of its songs, its colour, and the verb for the push. In the
+# order they are listed.
+ACTIONS = {'conflict': ('Conflict', 'warn', 'had a conflict on'), 'edited': ('Edited', 'edit', 'edited'),
+           'added': ('Added', 'ok', 'added'), 'deleted': ('Deleted', 'bad', 'deleted'),
+           'restored': ('Restored', 'ok', 'restored')}
+
+
+def push_summary(push, counts):
+    """What a push did, such as "edited 1 song, added 2 and deleted 1"."""
+    if counts:
+        done = [(ACTIONS[action][2], counts[action]) for action in ACTIONS if action in counts]
+    else:
+        # From before the server kept a history: an update may have been an edit, a deletion or a restore.
+        columns = (('had a conflict on', 'conflicts'), ('updated', 'updated'), ('added', 'created'))
+        done = [(verb, push[column]) for verb, column in columns if push[column]]
+    if not done:
+        return 'changed nothing'
+    parts = [f'{verb} {plural(count) if index == 0 else count}' for index, (verb, count) in enumerate(done)]
+    return parts[0] if len(parts) == 1 else f'{", ".join(parts[:-1])} and {parts[-1]}'
+
+
+def edits_html(edits):
+    tags = {lyricsdiff.SAME: '{}', lyricsdiff.REMOVED: '<del>{}</del>', lyricsdiff.ADDED: '<ins>{}</ins>'}
+    parts = []
+    for edit in edits:
+        parts.append(f'<p class="muted small">{html.escape(edit.part)}{", " if edit.where else ""}{edit.where}</p>')
+        parts += ['<p>' + ' '.join(tags[kind].format(html.escape(text)) for kind, text in line) + '</p>'
+                  for line in edit.lines]
+    return f'<div class="edits">{"".join(parts)}</div>'
+
+
+def song_change_html(row):
+    """One song of a push. An edited song opens to show the words that changed."""
+    label, colour, _ = ACTIONS[row['action']]
+    edits, note = [], ''
+    if row['action'] in ('edited', 'restored'):
+        edits = lyricsdiff.compare_songs(row['old_openlyrics'], row['new_openlyrics'], row['old_title'], row['title'])
+        if edits:
+            names = list(dict.fromkeys(edit.part for edit in edits))
+            note = ', '.join(names[:3]) + (f' and {len(names) - 3} more' if len(names) > 3 else '')
+        elif edits is None:
+            note = "The lyrics can't be compared"
+        elif row['action'] == 'edited':
+            note = 'Other details changed'
+    elif row['action'] == 'added':
+        verses = lyricsdiff.count_verses(row['new_openlyrics'])
+        note = plural(verses, 'verse') if verses else ''
+    elif row['action'] == 'deleted':
+        note = 'The last version is kept'
+    else:
+        note = 'Not stored: another computer had changed it first'
+    title = html.escape(row['title'])
+    line = (f'<span class="pill {colour}">{label}</span><span>{title}</span>'
+            f'<span class="muted small">{html.escape(note)}</span>')
+    if not edits:
+        return f'<div class="song">{line}</div>'
+    return f'<details><summary class="song">{line}</summary>{edits_html(edits)}</details>'
+
+
+def push_html(db, push, limit=None, is_open=False):
+    """A push that opens to show its songs, or the first ``limit`` of them with a link to the rest."""
+    counts = {row['action']: row['songs'] for row in db.execute(
+        'SELECT action, COUNT(*) AS songs FROM song_history WHERE sync_id = ? GROUP BY action', (push['id'],))}
+    order = ' '.join(f"WHEN '{action}' THEN {index}" for index, action in enumerate(ACTIONS))
+    songs = db.execute(f'SELECT * FROM song_history WHERE sync_id = ? ORDER BY CASE action {order} END, '
+                       'title COLLATE NOCASE, id LIMIT ?', (push['id'], -1 if limit is None else limit)).fetchall()
+    content = ''.join(song_change_html(row) for row in songs)
+    total = sum(counts.values())
+    if total > len(songs):
+        content += f'<p><a href="/changes/{push["id"]}">Show all {total} songs</a></p>'
+    if not counts and (push['created'] or push['updated'] or push['conflicts']):
+        content = '<p class="muted small">This push is from before the server kept the details of each change.</p>'
+    plugin = f'{push["client"] or ""} {push["version"] or ""}'.strip()
+    sent = [f'{plural(push["song_count"])} sent, {push["unchanged"]} unchanged',
+            f'token: {push["token_name"] or "shared token"}'] + ([plugin] if plugin else [])
+    content += f'<p class="muted small">{" &middot; ".join(html.escape(part) for part in sent)}</p>'
+    return (f'<details class="push"{" open" if is_open else ""}><summary>'
+            f'<strong>{html.escape(push["instance"] or "Unnamed computer")}</strong> {push_summary(push, counts)} '
+            f'<span class="muted small">&middot; {short_time(push["received_at"])}</span></summary>'
+            f'<div>{content}</div></details>')
+
+
 @app.get('/changes')
 def changes_page():
-    """Every push, newest first, a page at a time: who sent it, with which token, and what it changed."""
+    """
+    The pushes, newest first, a page at a time: who sent each and what it did to which songs. Pushes that changed
+    nothing are left out unless ``all=1``.
+    """
     refusal = overview_refusal()
     if refusal is not None:
         return refusal
     before = request.args.get('before', type=int)
+    show_all = request.args.get('all') == '1'
+    changed = 'created + updated + conflicts > 0'
     db = get_db()
-    if before:
-        rows = db.execute('SELECT * FROM syncs WHERE id < ? ORDER BY id DESC LIMIT ?',
-                          (before, CHANGES_PER_PAGE + 1)).fetchall()
-    else:
-        rows = db.execute('SELECT * FROM syncs ORDER BY id DESC LIMIT ?', (CHANGES_PER_PAGE + 1,)).fetchall()
+    rows = db.execute(f'SELECT * FROM syncs WHERE (? IS NULL OR id < ?) AND (? OR {changed}) '
+                      'ORDER BY id DESC LIMIT ?', (before, before, show_all, CHANGES_PER_PAGE + 1)).fetchall()
     more = len(rows) > CHANGES_PER_PAGE
     rows = rows[:CHANGES_PER_PAGE]
-    total = db.execute('SELECT COUNT(*) FROM syncs').fetchone()[0]
-    sync_rows = ''.join(
-        f'<tr><td>{short_time(row["received_at"])}</td><td>{html.escape(row["instance"] or "")}</td>'
-        f'<td>{html.escape(row["token_name"] or "shared token")}</td>'
-        f'<td>{row["song_count"]}</td><td>{row["created"]}</td><td>{row["updated"]}</td><td>{row["unchanged"]}</td>'
-        f'<td>{row["conflicts"]}</td><td>{html.escape(row["client"] or "")} {html.escape(row["version"] or "")}</td>'
-        '</tr>'
-        for row in rows) or '<tr><td colspan="9" class="muted">No pushes yet.</td></tr>'
+    total, with_changes = db.execute(f'SELECT COUNT(*), COALESCE(SUM({changed}), 0) FROM syncs').fetchone()
+    pushes = ''.join(push_html(db, row, SONGS_PER_PUSH, is_open=index == 0 and not before)
+                     for index, row in enumerate(rows)) or '<p class="muted">No changes yet.</p>'
+    if show_all:
+        intro = f'Every push from the computers, newest first: {total} in all. <a href="/changes">Hide unchanged</a>'
+    else:
+        intro = 'What each computer changed, newest first.'
+        if total > with_changes:
+            intro += (' Pushes that changed nothing are hidden '
+                      f'({total - with_changes}). <a href="/changes?all=1">Show all</a>')
     pager = []
     if before:
-        pager.append('<a class="button" href="/changes">Newest</a>')
+        pager.append(f'<a class="button" href="/changes{"?all=1" if show_all else ""}">Newest</a>')
     if more:
-        pager.append(f'<a class="button" href="/changes?before={rows[-1]["id"]}">Older</a>')
+        pager.append(f'<a class="button" href="/changes?{"all=1&amp;" if show_all else ""}before={rows[-1]["id"]}">'
+                     'Older</a>')
     body = f"""<section class="card"><h1>Changes</h1>
-<p class="muted">Every push from the computers, newest first: {total} in all.</p>
-<table><tr><th>Received</th><th>From</th><th>Token</th><th>Songs</th><th>Created</th><th>Updated</th>
-<th>Unchanged</th><th>Conflicts</th><th>Plugin</th></tr>{sync_rows}</table>
+<p class="muted">{intro}</p>
+{pushes}
 <div class="pager">{' '.join(pager)}</div></section>"""
+    return html_page('Changes', body, signed_in=ADMIN_ENABLED)
+
+
+@app.get('/changes/<int:sync_id>')
+def push_page(sync_id):
+    """One push with all of its songs."""
+    refusal = overview_refusal()
+    if refusal is not None:
+        return refusal
+    db = get_db()
+    push = db.execute('SELECT * FROM syncs WHERE id = ?', (sync_id,)).fetchone()
+    if push is None:
+        return not_found()
+    body = f"""<section class="card"><h1>Changes in one push</h1>
+<p class="muted"><a href="/changes">All changes</a></p>
+{push_html(db, push, is_open=True)}</section>"""
     return html_page('Changes', body, signed_in=ADMIN_ENABLED)
 
 

@@ -139,8 +139,8 @@ server's port 8080 is not published, so nothing on the internet can reach it ove
    ```bash
    sudo apt update && sudo apt install -y docker.io docker-compose-v2 git
    sudo usermod -aG docker $USER && newgrp docker
-   git clone https://github.com/river-of-life-church/openlp-syncsongs.git
-   cd openlp-syncsongs/server
+   git clone https://github.com/almiraquinojr/openlp-plugins.git
+   cd openlp-plugins/songsync/server
    ```
 
 6. **Set the domain and token:**
@@ -259,7 +259,7 @@ They are read from the environment or from `.env`.
 sudo apt install -y python3-venv
 python3 -m venv ~/oci-cli && ~/oci-cli/bin/pip install oci-cli
 OCI_CLI_AUTH=instance_principal ~/oci-cli/bin/oci os ns get    # prints your namespace: the sign-in works
-cd ~/openlp-syncsongs/server
+cd ~/openlp-plugins/songsync/server
 echo 'SONGSYNC_BACKUP_BUCKET=songsync-backups' >> .env
 ./backup.sh                                                     # "saved ..." and "uploaded ..."
 ```
@@ -268,7 +268,7 @@ The new object should be in the bucket. A new policy can take a minute or two to
 at 03:15 (UTC on Oracle's images): `crontab -e`, and add
 
 ```text
-15 3 * * * $HOME/openlp-syncsongs/server/backup.sh >> $HOME/songsync-backups/backup.log 2>&1
+15 3 * * * $HOME/openlp-plugins/songsync/server/backup.sh >> $HOME/songsync-backups/backup.log 2>&1
 ```
 
 Check `~/songsync-backups/backup.log` now and then: it ends with `uploaded ...` after every good night.
@@ -276,7 +276,7 @@ Check `~/songsync-backups/backup.log` now and then: it ends with `uploaded ...` 
 **Restore** (this replaces every song on the server):
 
 ```bash
-cd ~/openlp-syncsongs/server
+cd ~/openlp-plugins/songsync/server
 ./restore.sh ~/songsync-backups/songsync-20261220-031500.sqlite.gz
 ```
 
@@ -293,7 +293,7 @@ object in the console (the bucket's *Objects*, the backup's menu, *Download*), c
 ### Update
 
 ```bash
-cd openlp-syncsongs && git pull && cd server
+cd openlp-plugins && git pull && cd songsync/server
 docker compose -f compose.prod.yaml up -d --build
 ```
 

@@ -92,7 +92,6 @@ AppId={#AppId}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
-AppPublisher=River of Life Church
 DefaultDirName={userappdata}\openlp\data\contrib
 UninstallFilesDir={app}\uninstall
 DisableDirPage=yes

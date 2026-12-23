@@ -9,7 +9,7 @@
 [ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"
 set -euo pipefail
 
-readonly PLUGINS='songselect interactiveeditor songsync tweaks'
+readonly PLUGINS='songselect interactiveeditor songsync autoadvance tweaks'
 # Comes with any choice: it offers updates of the plugins in OpenLP
 readonly UPDATER=pluginupdates
 readonly MAX_BACKUPS=5
@@ -53,6 +53,7 @@ title_of() {
         songselect) echo 'SongSelect in Your Browser' ;;
         interactiveeditor) echo 'Interactive Editor' ;;
         songsync) echo 'SongSync' ;;
+        autoadvance) echo 'Auto Advance' ;;
         tweaks) echo 'Tweaks' ;;
         "$UPDATER") echo 'Plugin Updates' ;;
     esac
@@ -63,6 +64,7 @@ summary_of() {
         songselect) echo 'import songs from CCLI SongSelect' ;;
         interactiveeditor) echo 'edit songs and custom slides next to how they look' ;;
         songsync) echo 'keep songs the same on several computers' ;;
+        autoadvance) echo 'go on by itself when a video or other item ends' ;;
         tweaks) echo 'small corrections of OpenLP, to choose from' ;;
     esac
 }
@@ -76,6 +78,7 @@ source_of() {
         songselect) echo "$HERE/../songselect/songselect" ;;
         interactiveeditor) echo "$HERE/../interactive-editor/interactiveeditor" ;;
         songsync) echo "$HERE/../songsync/songsync" ;;
+        autoadvance) echo "$HERE/../auto-advance/autoadvance" ;;
         tweaks) echo "$HERE/../tweaks/tweaks" ;;
         "$UPDATER") echo "$HERE/../plugin-updates/pluginupdates" ;;
     esac
@@ -566,6 +569,9 @@ show_next_steps() {
     if contains "$chosen" songsync; then
         say '- SongSync, the first time: set it to Active in Settings > Manage Plugins, then enter the server in'
         say '  Settings > Configure OpenLP > SongSync.'
+    fi
+    if contains "$chosen" autoadvance; then
+        say '- Auto Advance: right-click an item in the service, and choose When It Ends.'
     fi
     if contains "$chosen" tweaks; then say '- Tweaks: choose them in Settings > Configure OpenLP > Tweaks.'; fi
 }

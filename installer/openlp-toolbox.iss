@@ -15,6 +15,7 @@
 ;     (<data folder>\songs\songs.sqlite) to %APPDATA%\openlp\songsync-backups\<date-time>\, keeping the newest few;
 ;   * replaces each plugin's code as a whole, so files dropped by a newer version do not linger. A plugin that is
 ;     already newer than the one in the installer is kept as it is;
+;   * removes Plugin Updates, which is what Toolbox Updates was called before;
 ;   * takes over from the separate SongSync and Interactive Song Editor installers: their entries in Installed apps
 ;     are removed, as uninstalling through them would remove a plugin this installer manages.
 ; The uninstaller removes the plugins only. It never touches the databases, the settings or the backups.
@@ -165,6 +166,11 @@ Type: filesandordirs; Name: "{app}\plugins\tweaks\__pycache__"; Check: RemovesCo
 Type: files; Name: "{app}\plugins\toolboxupdates\*.py"; Check: RemovesCode('toolboxupdates')
 Type: filesandordirs; Name: "{app}\plugins\toolboxupdates\lib"; Check: RemovesCode('toolboxupdates')
 Type: filesandordirs; Name: "{app}\plugins\toolboxupdates\__pycache__"; Check: RemovesCode('toolboxupdates')
+; The old name of Toolbox Updates: with both, updates would be offered twice
+Type: files; Name: "{app}\plugins\pluginupdates\*.py"
+Type: filesandordirs; Name: "{app}\plugins\pluginupdates\lib"
+Type: filesandordirs; Name: "{app}\plugins\pluginupdates\__pycache__"
+Type: dirifempty; Name: "{app}\plugins\pluginupdates"
 
 [Files]
 Source: "{#SongSelectSource}\*"; DestDir: "{app}\plugins\songselect"; Components: songselect; Check: RemovesCode('songselect'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion

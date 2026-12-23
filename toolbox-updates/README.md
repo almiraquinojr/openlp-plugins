@@ -2,6 +2,9 @@
 
 Keeps the plugins from this repository up to date, itself included. The installers add it to any choice of plugins.
 
+It was called *Plugin Updates* before. The installers remove that one. If you install by hand, delete the old
+`pluginupdates` folder from OpenLP's community plugins folder, or updates are offered twice.
+
 ![The Toolbox Updates window](docs/updates.png)
 
 ## Install

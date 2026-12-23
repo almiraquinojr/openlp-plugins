@@ -76,6 +76,13 @@ function Add-OldInstall([string]$Plugin, [string]$Location) {
     Set-ItemProperty "$uninstallKey\$($oldIds[$Plugin])_is1" -Name InstallLocation -Value $Location
 }
 
+function Add-OldUpdater {
+    <# Toolbox Updates under its old name, as an earlier release installed it #>
+    Copy-Item -Recurse "$($sources.toolboxupdates)" "$contrib\plugins\pluginupdates"
+    Rename-Item "$contrib\plugins\pluginupdates\toolboxupdatesplugin.py" 'pluginupdatesplugin.py'
+    Add-Leftovers 'pluginupdates'
+}
+
 function Set-PluginVersion([string]$Version) {
     <# Of the installed SongSync #>
     $file = "$contrib\plugins\songsync\songsyncplugin.py"
@@ -179,7 +186,9 @@ try {
     New-Item -Force "HKCU:\$regKey" | Out-Null
     Set-ItemProperty "HKCU:\$regKey" -Name 'data path' -Value $json
     Start-Sleep -Seconds 1   # backup folders are named to the second
+    Add-OldUpdater
     Invoke-Setup @()
+    Check (-not (Test-Path "$contrib\plugins\pluginupdates")) 'Toolbox Updates is removed under its old name'
     Check (Test-Installed @('songselect', 'songsync', 'wpsoffice', 'serviceautomation', 'tweaks')) 'the same plugins are installed'
     Check ((Get-Content "$((Get-Backups)[-1].FullName)\songsync\songsync.sqlite" -Raw) -eq 'songsync db moved') `
         'backup taken from the moved data folder'

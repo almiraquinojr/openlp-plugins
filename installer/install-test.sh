@@ -111,6 +111,12 @@ add_leftovers() {
     echo old >"$contrib/plugins/$1/__pycache__/x.pyc"
     echo old >"$contrib/plugins/$1/lib/__pycache__/x.pyc"
 }
+# Toolbox Updates under its old name, as an earlier release installed it
+add_old_updater() {
+    cp -R "$(source_of toolboxupdates)" "$contrib/plugins/pluginupdates"
+    mv "$contrib/plugins/pluginupdates/toolboxupdatesplugin.py" "$contrib/plugins/pluginupdates/pluginupdatesplugin.py"
+    add_leftovers pluginupdates
+}
 add_data() {
     mkdir -p "$1/songsync" "$1/songs"
     printf 'songsync %s' "$2" >"$1/songsync/songsync.sqlite"
@@ -203,7 +209,9 @@ print(json.dumps({"parts": pathlib.Path(sys.argv[1]).parts, "json_meta": {"class
 save_data_path "$moved_json"
 check 'it is read from the settings' same "$(data_folder_shown)" "$moved"
 add_data "$moved" moved
+add_old_updater
 run --unattended
+check 'Toolbox Updates is removed under its old name' holds "$output" 'Removed: Plugin Updates'
 check 'the same plugins are installed, in the usual place' has_exactly songselect songsync
 check 'the backup is of the moved folder' same "$(cat "$(last_backup)/songs/songs.sqlite")" 'songs moved'
 save_data_path '{"unknown": 1}'

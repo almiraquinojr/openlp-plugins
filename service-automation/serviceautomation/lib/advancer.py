@@ -29,6 +29,7 @@ from openlp.core.common.mixins import RegistryProperties
 from openlp.core.ui import HideMode
 from openlp.core.ui.media import is_looping_playback
 
+from .countdown import get_countdown
 from .ending import Action, actions_for, get_ending
 
 log = logging.getLogger(__name__)
@@ -37,10 +38,15 @@ log = logging.getLogger(__name__)
 class Advancer(QtCore.QObject, RegistryProperties):
     """
     A video or audio item ends when it was played to its end, not when it is stopped by hand. An item with slides ends
-    when its last slide was on the screen for the chosen time. Either way the time is counted by ``timer``.
+    when its last slide was on the screen for the chosen time. A countdown ends when it reaches zero. In each case the
+    time to wait is counted by ``timer``.
     """
-    def __init__(self):
+    def __init__(self, countdown_runner):
+        """
+        :param countdown_runner: The ``CountdownRunner``, which knows when a countdown is over.
+        """
         super().__init__()
+        self.countdown_runner = countdown_runner
         self.timer = QtCore.QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.on_timeout)
@@ -100,6 +106,8 @@ class Advancer(QtCore.QObject, RegistryProperties):
             return False
         if live.service_item.is_media():
             return not live.media_info.is_playing and not is_looping_playback(live)
+        if get_countdown(live.service_item):
+            return live.current_hide_mode is None and self.countdown_runner.is_over()
         return (live.current_hide_mode is None and not live.play_slides_loop.isChecked() and
                 live.preview_widget.current_slide_number() == live.preview_widget.slide_count() - 1)
 

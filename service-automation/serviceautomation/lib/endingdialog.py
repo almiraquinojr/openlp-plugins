@@ -26,7 +26,7 @@ from PyQt5 import QtCore, QtWidgets
 from openlp.core.common.i18n import translate
 from openlp.core.lib.ui import create_button_box
 
-from .ending import MAX_SECONDS, Action, actions_for, ensure_ending, get_ending
+from .ending import MAX_SECONDS, Action, actions_for, ensure_ending, get_ending, has_own_end
 
 
 def action_text(action):
@@ -84,11 +84,11 @@ class EndingDialog(QtWidgets.QDialog):
                 self.main_layout.addWidget(button)
         self.seconds_spin_box = QtWidgets.QSpinBox(self)
         self.seconds_spin_box.setSuffix(translate('ServiceAutomationPlugin', ' s'))
-        is_media = self.item.is_media()
-        self.seconds_spin_box.setRange(0 if is_media else 1, MAX_SECONDS)
-        self.seconds_spin_box.setValue((0 if is_media else default_seconds) if is_new else ending.seconds)
+        ends_itself = has_own_end(self.item)
+        self.seconds_spin_box.setRange(0 if ends_itself else 1, MAX_SECONDS)
+        self.seconds_spin_box.setValue((0 if ends_itself else default_seconds) if is_new else ending.seconds)
         self.seconds_label = QtWidgets.QLabel(
-            translate('ServiceAutomationPlugin', 'Wait after the end:') if is_media else
+            translate('ServiceAutomationPlugin', 'Wait after the end:') if ends_itself else
             translate('ServiceAutomationPlugin', 'Time on the last slide:'), self)
         self.seconds_label.setBuddy(self.seconds_spin_box)
         row = QtWidgets.QHBoxLayout()

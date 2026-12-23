@@ -22,13 +22,14 @@
 Has an item of the service go live at a time of the day.
 """
 import logging
-from datetime import datetime, time, timedelta
+from datetime import datetime, timedelta
 
 from PyQt5 import QtCore, QtWidgets
 
 from openlp.core.common.i18n import translate
 from openlp.core.common.mixins import RegistryProperties
 
+from .clock import next_moment
 from .ending import get_start
 
 log = logging.getLogger(__name__)
@@ -38,30 +39,6 @@ NOTICE = timedelta(minutes=1)
 # An item that is later than this does not start anymore, such as after the computer slept
 MAX_LATE = timedelta(minutes=1)
 INTERVAL = 500
-
-
-def as_time(text):
-    """
-    :param text: A time such as '09:55'.
-    """
-    return time.fromisoformat(text)
-
-
-def show_time(text):
-    """
-    :return: A time such as '09:55' the way the computer shows times.
-    """
-    return QtCore.QLocale.system().toString(QtCore.QTime.fromString(text, 'HH:mm'), QtCore.QLocale.ShortFormat)
-
-
-def next_moment(text, after):
-    """
-    :param text: A time such as '09:55'.
-    :param after: A ``datetime``.
-    :return: When it is that time for the first time after it, as a ``datetime``.
-    """
-    moment = datetime.combine(after.date(), as_time(text))
-    return moment if moment > after else moment + timedelta(days=1)
 
 
 class NoticeBar(QtWidgets.QFrame):

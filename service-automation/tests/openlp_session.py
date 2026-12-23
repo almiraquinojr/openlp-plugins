@@ -25,7 +25,7 @@ Plays a service that goes on by itself in a real OpenLP.
 
 It needs Windows, an installed OpenLP, and a video of 3 to 4 seconds. OpenLP must not be running. It gets its own
 temporary data folder and settings, so it does not touch the installed plugins. Its display is a small window at the
-top left of the screen, which must stay uncovered. It takes about 50 seconds. With SESSION_SCREENSHOTS set to a folder,
+top left of the screen, which must stay uncovered. It takes about a minute. With SESSION_SCREENSHOTS set to a folder,
 the pictures and the log are kept there.
 """
 import json
@@ -37,7 +37,7 @@ import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-TIME_LIMIT = 75
+TIME_LIMIT = 90
 SETTINGS = """[core]
 application%20version=3.1.7
 has%20run%20wizard=true
@@ -158,6 +158,20 @@ def choose_start(position, hour, minute):
     Registry().get('service_automation_plugin').service_list.start_action.trigger()
 
 
+def choose_countdown(action, seconds):
+    def answer():
+        dialog = QtWidgets.QApplication.activeModalWidget()
+        until(lambda: False, .3)
+        if not (sandbox / 'countdown.png').exists():
+            dialog.grab().save(str(sandbox / 'countdown.png'))
+        dialog.for_button.setChecked(True)
+        dialog.minutes_spin_box.setValue(0)
+        dialog.seconds_spin_box.setValue(seconds)
+        dialog.accept()
+    QtCore.QTimer.singleShot(300, answer)
+    action.trigger()
+
+
 def live_title():
     item = Registry().get('live_controller').service_item
     return item and item.title
@@ -231,6 +245,36 @@ def scenario():
     check(until(lambda: live_title() == 'Welcome', 7), 'it starts at its time', live_title())
     check(abs((scheduler.now() - base).total_seconds() - 5) < 1.5, 'not too early or late', scheduler.now())
     check(until(is_theme, 1.5) and not scheduler.notice.isVisible(), 'it is on the screen at once', pixel())
+    # A countdown, which goes on to the welcome text
+    service_list = Registry().get('service_automation_plugin').service_list
+    choose_countdown(service_list.add_action, 60)
+    choose(4, 'item', 'Welcome')
+    manager.grab().save(str(sandbox / 'service.png'))
+    manager.set_item(4)
+    until(lambda: False, 1.2)
+    # Changed while it runs
+    choose_countdown(service_list.edit_action, 5)
+    live_since, times, colors = time.time(), [], set()
+    script = "document.querySelector('.slides').firstElementChild.innerText"
+    while live_title() != 'Welcome' and time.time() < live_since + 8:
+        live.display.webview.page().runJavaScript(
+            script, lambda text: times.append((time.time(), text)) if text and (
+                not times or times[-1][1] != text) else None)
+        if .5 < time.time() - live_since < 4.5:
+            colors.add(tuple(pixel()))
+            if not (sandbox / 'live.png').exists():
+                live.display.grab().save(str(sandbox / 'live.png'))
+                said['stage'] = live.service_item.to_dict()['slides'][0]['text']
+        until(lambda: False, .03)
+    took = time.time() - live_since
+    said['times'] = times
+    shown = [text.split()[-1] for moment, text in times if 'We start in' in text]
+    shown = shown[shown.index('00:05'):] if '00:05' in shown else shown
+    check(shown[:5] == ['00:05', '00:04', '00:03', '00:02', '00:01'], 'the countdown counts', times)
+    check(4.5 < took < 6.5, 'the welcome text follows at zero', took)
+    # The change of the slides at its start is a transition of OpenLP
+    check(len(colors) == 1, 'without flicker', colors)
+    check(said.get('stage', '').endswith(('00:05', '00:04')), 'the stage view gets the time', said.get('stage'))
     # Back to the video
     manager.set_item(3)
     media.media_play(live)

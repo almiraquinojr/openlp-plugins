@@ -306,6 +306,16 @@ def scenario():
     choose_countdown(service_list.edit_action, 59)
     themes.global_theme = 'moving'
     Registry().get('settings').setValue('media/media auto start', QtCore.Qt.Checked)
+    # Started by hand
+    for hide_mode in (1, 2, 3):
+        manager.set_item(1)
+        live.set_hide_mode(hide_mode)
+        until(lambda: False, .4)
+        manager.set_item(4)
+        check(until(lambda: live.vlc_widget.isVisible() and live.display.isVisible(), 1.5) and
+              live.current_hide_mode is None and live.display.hide_mode is None,
+              f'a countdown shows the screen, which was hidden in way {hide_mode}',
+              [live.current_hide_mode, live.display.hide_mode, live.vlc_widget.isVisible()])
     # Not the countdown, as an item that is live already does not start over
     manager.set_item(1)
     until(lambda: False, .3)

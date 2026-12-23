@@ -80,6 +80,9 @@ Under *Theme* you can give the countdown a theme of its own, which it then has w
 settings. *Default* is the theme that other items in the service get. A computer that does not have the chosen theme uses
 the default one.
 
+When a countdown goes live, it always shows the screen, as *Show Presentation* does, also after a black screen or the
+desktop. You can still hide the screen after that.
+
 The stage view and the remote show the time too. *Edit Countdown...* in its menu also works while it is live; one of the kind *For* starts again then.
 While the screen is blanked, the time goes on, but nothing happens at zero until you show the screen again.
 

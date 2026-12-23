@@ -68,6 +68,12 @@ class LiveController(QtCore.QObject):
                                               slide_count=lambda: len(self.service_item.slides))
 
     def add_service_manager_item(self, item, row):
+        if row >= 0 and item == self.service_item:
+            self.go_to(row)
+        else:
+            self.process_item(item, row)
+
+    def process_item(self, item, row):
         # OpenLP makes a copy too
         self.service_item = copy_of(item)
         self.go_to(max(row, 0))
@@ -77,7 +83,7 @@ class LiveController(QtCore.QObject):
 
     def replace_service_manager_item(self, item):
         if item == self.service_item:
-            self.add_service_manager_item(item, 0)
+            self.process_item(item, 0)
 
     def go_to(self, row):
         self.row = row
@@ -954,3 +960,32 @@ def test_choosing_the_theme_of_a_countdown(openlp, qtbot, monkeypatch):
     answer.index = 0
     service_list.edit_action.trigger()
     assert answer.before == 'Blue' and item.theme is None and openlp.live.service_item.theme is None
+
+
+@pytest.mark.parametrize('hide_mode', [HideMode.Blank, HideMode.Theme, HideMode.Screen])
+def test_countdown_shows_the_screen(openlp, hide_mode):
+    clock = CountdownClock(openlp, Countdown('', 300))
+    openlp.live.set_hide_mode(hide_mode)
+    clock.go_live()
+    assert openlp.live.current_hide_mode is None
+    # Hidden after that, it stays so
+    openlp.live.set_hide_mode(hide_mode)
+    clock.at('09:55:01')
+    openlp.live.add_service_manager_item(clock.item, 0)
+    openlp.live.replace_service_manager_item(clock.item)
+    assert openlp.live.current_hide_mode == hide_mode
+    # Until it goes live again
+    clock.go_live()
+    assert openlp.live.current_hide_mode is None
+
+
+def test_other_items_leave_the_screen_as_it_is(openlp):
+    openlp.live.set_hide_mode(HideMode.Blank)
+    openlp.manager.set_item(1)
+    assert openlp.live.current_hide_mode == HideMode.Blank
+
+
+def test_switching_off_uncovers_the_live_controller(openlp):
+    assert 'add_service_manager_item' in vars(openlp.live)
+    openlp.plugin.toggle_status(PluginStatus.Inactive)
+    assert 'add_service_manager_item' not in vars(openlp.live)

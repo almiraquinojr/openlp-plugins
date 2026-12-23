@@ -55,10 +55,23 @@ class Advancer(QtCore.QObject, RegistryProperties):
 
     def start(self):
         self.media_controller.vlc_live_media_stop.connect(self.on_media_ended)
-        self.live_controller.slidecontroller_changed.connect(self.on_live_changed)
+        live = self.live_controller
+        live.slidecontroller_changed.connect(self.on_live_changed)
+        original_add = live.add_service_manager_item
+
+        def add_service_manager_item(item, slide_no):
+            before = live.service_item
+            original_add(item, slide_no)
+            # Not when it was live already, and only another slide was chosen
+            if live.service_item is not before and get_countdown(live.service_item):
+                self.show_live_item()
+        # Items go live with this, by hand too. Being edited or drawn again does not, and leaves the screen as it is.
+        live.add_service_manager_item = add_service_manager_item
 
     def stop(self):
         self.cancel()
+        # Uncovers the class's own method
+        del self.live_controller.add_service_manager_item
         self.media_controller.vlc_live_media_stop.disconnect(self.on_media_ended)
         self.live_controller.slidecontroller_changed.disconnect(self.on_live_changed)
 

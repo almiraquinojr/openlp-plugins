@@ -88,6 +88,7 @@ source_of() {
         songselect) echo "$repo/songselect/songselect" ;;
         interactiveeditor) echo "$repo/interactive-editor/interactiveeditor" ;;
         songsync) echo "$repo/songsync/songsync" ;;
+        tweaks) echo "$repo/tweaks/tweaks" ;;
         pluginupdates) echo "$repo/plugin-updates/pluginupdates" ;;
     esac
 }
@@ -137,7 +138,7 @@ data_folder_shown() { run --show; printf '%s\n' "$output" | sed -n 's/^Data fold
 echo 'First install, no OpenLP data yet'
 run --unattended
 check 'it succeeds' same "$code" 0
-check 'all plugins are installed' has_exactly songselect interactiveeditor songsync
+check 'all plugins are installed' has_exactly songselect interactiveeditor songsync tweaks
 check 'nothing to back up, no backup made' same "$(backup_count)" 0
 
 check 'it knows its build date' holds "$("$BASH" "$setup" --help)" 'OpenLP Plugins (2026.12.23.1)'
@@ -161,12 +162,12 @@ check 'the list shows the newer version' holds "$output" "SongSync ${songsync_ve
 for version in 0.0.99 "$songsync_version" nonsense; do
     set_version "$version"
     run --unattended
-    check "$version is replaced" has_exactly songselect interactiveeditor songsync
+    check "$version is replaced" has_exactly songselect interactiveeditor songsync tweaks
 done
 set_version 99.0.0
 run --plugins songselect,interactiveeditor
 check 'a newer one can still be removed' has_exactly songselect interactiveeditor
-run --plugins songselect,interactiveeditor,songsync
+run --plugins songselect,interactiveeditor,songsync,tweaks
 
 echo 'Choosing plugins'
 add_leftovers songsync

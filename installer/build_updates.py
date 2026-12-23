@@ -18,6 +18,7 @@ TITLES = {
     'interactiveeditor': 'Interactive Song Editor',
     'songsync': 'SongSync',
     'wpsoffice': 'WPS Office',
+    'tweaks': 'Tweaks',
     'pluginupdates': 'Plugin Updates',
 }
 # The OpenLP versions the plugins are for: from the first one, up to but not including the second

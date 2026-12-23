@@ -21,7 +21,7 @@
 ;
 ; Command-line parameters (besides Inno Setup's own, such as /SILENT, /VERYSILENT and /DIR=):
 ;   /COMPONENTS="songsync,songselect"   The plugins to have installed: songselect, interactiveeditor, songsync,
-;                            wpsoffice.
+;                            wpsoffice, tweaks.
 ;                            Others are removed. Without it, a silent install updates the plugins already there.
 ;   /DATADIR="<folder>"      OpenLP's data folder, when it cannot be found on its own (portable mode).
 ;   /BACKUPDIR="<folder>"    Where to put the backups instead of %APPDATA%\openlp\songsync-backups.
@@ -51,6 +51,7 @@
 #define EditorSource Root + "interactive-editor\interactiveeditor"
 #define SongSyncSource Root + "songsync\songsync"
 #define WpsOfficeSource Root + "wps-office\wpsoffice"
+#define TweaksSource Root + "tweaks\tweaks"
 #define UpdatesSource Root + "plugin-updates\pluginupdates"
 
 ; ReadPluginVersion: sets PluginVersion from the __version__ line in PluginFile
@@ -87,6 +88,9 @@
 #define public PluginFile WpsOfficeSource + "\wpsofficeplugin.py"
 #expr ReadPluginVersion
 #define WpsOfficeVersion PluginVersion
+#define public PluginFile TweaksSource + "\tweaksplugin.py"
+#expr ReadPluginVersion
+#define TweaksVersion PluginVersion
 #define public PluginFile UpdatesSource + "\pluginupdatesplugin.py"
 #expr ReadPluginVersion
 #define UpdatesVersion PluginVersion
@@ -131,6 +135,7 @@ Name: "songselect"; Description: "SongSelect in Your Browser {#SongSelectVersion
 Name: "interactiveeditor"; Description: "Interactive Song Editor {#EditorVersion} - edit lyrics next to their slides"; Types: custom
 Name: "songsync"; Description: "SongSync {#SongSyncVersion} - keep songs the same on several computers"; Types: custom
 Name: "wpsoffice"; Description: "WPS Office {#WpsOfficeVersion} - show presentations with WPS Office"; Types: custom
+Name: "tweaks"; Description: "Tweaks {#TweaksVersion} - small corrections of OpenLP, to choose from"; Types: custom
 
 [InstallDelete]
 ; The code is replaced as a whole when a plugin is updated, and removed when it was unticked. A newer one is kept.
@@ -146,6 +151,9 @@ Type: filesandordirs; Name: "{app}\plugins\songsync\__pycache__"; Check: Removes
 Type: files; Name: "{app}\plugins\wpsoffice\*.py"; Check: RemovesCode('wpsoffice')
 Type: filesandordirs; Name: "{app}\plugins\wpsoffice\lib"; Check: RemovesCode('wpsoffice')
 Type: filesandordirs; Name: "{app}\plugins\wpsoffice\__pycache__"; Check: RemovesCode('wpsoffice')
+Type: files; Name: "{app}\plugins\tweaks\*.py"; Check: RemovesCode('tweaks')
+Type: filesandordirs; Name: "{app}\plugins\tweaks\lib"; Check: RemovesCode('tweaks')
+Type: filesandordirs; Name: "{app}\plugins\tweaks\__pycache__"; Check: RemovesCode('tweaks')
 Type: files; Name: "{app}\plugins\pluginupdates\*.py"; Check: RemovesCode('pluginupdates')
 Type: filesandordirs; Name: "{app}\plugins\pluginupdates\lib"; Check: RemovesCode('pluginupdates')
 Type: filesandordirs; Name: "{app}\plugins\pluginupdates\__pycache__"; Check: RemovesCode('pluginupdates')
@@ -155,7 +163,8 @@ Source: "{#SongSelectSource}\*"; DestDir: "{app}\plugins\songselect"; Components
 Source: "{#EditorSource}\*"; DestDir: "{app}\plugins\interactiveeditor"; Components: interactiveeditor; Check: RemovesCode('interactiveeditor'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
 Source: "{#SongSyncSource}\*"; DestDir: "{app}\plugins\songsync"; Components: songsync; Check: RemovesCode('songsync'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
 Source: "{#WpsOfficeSource}\*"; DestDir: "{app}\plugins\wpsoffice"; Components: wpsoffice; Check: RemovesCode('wpsoffice'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
-Source: "{#UpdatesSource}\*"; DestDir: "{app}\plugins\pluginupdates"; Components: songselect or interactiveeditor or songsync or wpsoffice; Check: RemovesCode('pluginupdates'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
+Source: "{#TweaksSource}\*"; DestDir: "{app}\plugins\tweaks"; Components: tweaks; Check: RemovesCode('tweaks'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
+Source: "{#UpdatesSource}\*"; DestDir: "{app}\plugins\pluginupdates"; Components: songselect or interactiveeditor or songsync or wpsoffice or tweaks; Check: RemovesCode('pluginupdates'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
 
 [UninstallDelete]
 ; Everything a plugin has, not only what this installer put there: also byte code OpenLP's Python wrote, and the files
@@ -176,6 +185,10 @@ Type: files; Name: "{app}\plugins\wpsoffice\*.py"
 Type: filesandordirs; Name: "{app}\plugins\wpsoffice\lib"
 Type: filesandordirs; Name: "{app}\plugins\wpsoffice\__pycache__"
 Type: dirifempty; Name: "{app}\plugins\wpsoffice"
+Type: files; Name: "{app}\plugins\tweaks\*.py"
+Type: filesandordirs; Name: "{app}\plugins\tweaks\lib"
+Type: filesandordirs; Name: "{app}\plugins\tweaks\__pycache__"
+Type: dirifempty; Name: "{app}\plugins\tweaks"
 Type: files; Name: "{app}\plugins\pluginupdates\*.py"
 Type: filesandordirs; Name: "{app}\plugins\pluginupdates\lib"
 Type: filesandordirs; Name: "{app}\plugins\pluginupdates\__pycache__"
@@ -452,7 +465,7 @@ var
   I: Integer;
   Any: Boolean;
 begin
-  Names := ['songselect', 'interactiveeditor', 'songsync', 'wpsoffice'];
+  Names := ['songselect', 'interactiveeditor', 'songsync', 'wpsoffice', 'tweaks'];
   Any := False;
   for I := 0 to GetArrayLength(Names) - 1 do
     Any := Any or IsPluginInstalled(Names[I]);
@@ -488,6 +501,7 @@ begin
     'interactiveeditor': Result := '{#EditorVersion}';
     'songsync': Result := '{#SongSyncVersion}';
     'wpsoffice': Result := '{#WpsOfficeVersion}';
+    'tweaks': Result := '{#TweaksVersion}';
     'pluginupdates': Result := '{#UpdatesVersion}';
   end;
 end;
@@ -506,7 +520,7 @@ function RemovesCode(Name: String): Boolean;
 begin
   { Plugin Updates is no choice of its own: it comes with any other }
   if Name = 'pluginupdates' then
-    Result := not (WizardIsComponentSelected('songselect or interactiveeditor or songsync or wpsoffice') and IsNewerInstalled(Name))
+    Result := not (WizardIsComponentSelected('songselect or interactiveeditor or songsync or wpsoffice or tweaks') and IsNewerInstalled(Name))
   else
     Result := not (WizardIsComponentSelected(Name) and IsNewerInstalled(Name));
 end;
@@ -524,6 +538,7 @@ begin
   NameNewerVersion('interactiveeditor', 'Interactive Song Editor', Text);
   NameNewerVersion('songsync', 'SongSync', Text);
   NameNewerVersion('wpsoffice', 'WPS Office', Text);
+  NameNewerVersion('tweaks', 'Tweaks', Text);
 end;
 
 procedure InitializeWizard();
@@ -566,13 +581,15 @@ begin
   Removed := RemovedPlugin('songselect', 'SongSelect in Your Browser') +
              RemovedPlugin('interactiveeditor', 'Interactive Song Editor') +
              RemovedPlugin('songsync', 'SongSync') +
-             RemovedPlugin('wpsoffice', 'WPS Office');
+             RemovedPlugin('wpsoffice', 'WPS Office') +
+             RemovedPlugin('tweaks', 'Tweaks');
   if Removed <> '' then
     Result := Result + NewLine + NewLine + 'Will be removed:' + NewLine + Removed;
   Kept := KeptPlugin('songselect', 'SongSelect in Your Browser') +
           KeptPlugin('interactiveeditor', 'Interactive Song Editor') +
           KeptPlugin('songsync', 'SongSync') +
-          KeptPlugin('wpsoffice', 'WPS Office');
+          KeptPlugin('wpsoffice', 'WPS Office') +
+          KeptPlugin('tweaks', 'Tweaks');
   if Kept <> '' then
     Result := Result + NewLine + NewLine + 'Already newer than in this installer, and kept:' + NewLine + Kept;
 end;
@@ -605,6 +622,7 @@ begin
     RetireOldInstaller('interactiveeditor', '{#OldEditorId}');
     RemoveDir(ExpandConstant('{app}\plugins\songselect'));
     RemoveDir(ExpandConstant('{app}\plugins\wpsoffice'));
+    RemoveDir(ExpandConstant('{app}\plugins\tweaks'));
     RemoveDir(ExpandConstant('{app}\plugins\pluginupdates'));
   end;
 end;
@@ -625,6 +643,8 @@ begin
       'enter the server in Settings > Configure OpenLP > SongSync.';
   if WizardIsComponentSelected('wpsoffice') then
     Text := Text + #13#10 + #13#10 + 'WPS Office: set Presentations to Active in Settings > Manage Plugins.';
+  if WizardIsComponentSelected('tweaks') then
+    Text := Text + #13#10 + #13#10 + 'Tweaks: choose them in Settings > Configure OpenLP > Tweaks.';
   if BackupFolder <> '' then
     Text := Text + #13#10 + #13#10 + 'The song databases were backed up to:' + #13#10 + BackupFolder;
   WizardForm.FinishedLabel.Caption := Text;

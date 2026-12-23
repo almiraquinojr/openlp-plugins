@@ -24,7 +24,7 @@ Tests for the SongSync community plugin.
 import json as json_module
 from datetime import datetime
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 import requests
@@ -221,7 +221,7 @@ def test_sync_songs_saves_cursor(settings, state):
     """A sync with the same server starts from the saved cursor and saves the new one with the server's id"""
     engine, link = _sync(settings, 'https://songs.example.org/', 'https://songs.example.org', 'id-1', 'id-1')
 
-    engine.run.assert_called_once_with(5)
+    engine.run.assert_called_once_with(5, ANY)
     assert link.server_revision == 4
     assert settings.value('songsync/cursor') == 9
     assert settings.value('songsync/server id') == 'id-1'
@@ -232,7 +232,7 @@ def test_sync_songs_new_server_starts_over(settings, state):
     """Pointing at a different server resets the cursor and every link's server state, but keeps UUIDs"""
     engine, link = _sync(settings, 'https://new.example.org', 'https://old.example.org', 'id-2', 'id-1')
 
-    engine.run.assert_called_once_with(0)
+    engine.run.assert_called_once_with(0, ANY)
     assert (link.uuid, link.server_revision, link.local_modified) == ('u', None, None)
     assert settings.value('songsync/cursor server') == 'https://new.example.org'
     assert settings.value('songsync/server id') == 'id-2'
@@ -242,7 +242,7 @@ def test_sync_songs_reset_server_starts_over(settings, state):
     """A server at the same URL with a new id (its data was reset or replaced) also starts over"""
     engine, link = _sync(settings, 'https://songs.example.org', 'https://songs.example.org', 'id-2', 'id-1')
 
-    engine.run.assert_called_once_with(0)
+    engine.run.assert_called_once_with(0, ANY)
     assert (link.uuid, link.server_revision, link.local_modified) == ('u', None, None)
     assert settings.value('songsync/server id') == 'id-2'
 
@@ -251,7 +251,7 @@ def test_sync_songs_adopts_first_server_id(settings, state):
     """With no id stored yet (synced before ids existed), the same URL carries on and the id is saved"""
     engine, link = _sync(settings, 'https://songs.example.org', 'https://songs.example.org', 'id-1', '')
 
-    engine.run.assert_called_once_with(5)
+    engine.run.assert_called_once_with(5, ANY)
     assert link.server_revision == 4
     assert settings.value('songsync/server id') == 'id-1'
 
@@ -261,7 +261,7 @@ def test_sync_songs_server_behind_cursor_starts_over(settings, state):
     engine, link = _sync(settings, 'https://songs.example.org', 'https://songs.example.org', 'id-2', '',
                          server_revision=4)
 
-    engine.run.assert_called_once_with(0)
+    engine.run.assert_called_once_with(0, ANY)
     assert (link.uuid, link.server_revision, link.local_modified) == ('u', None, None)
     assert settings.value('songsync/server id') == 'id-2'
 
@@ -271,7 +271,7 @@ def test_sync_songs_server_without_id(settings, state):
     engine, link = _sync(settings, 'https://songs.example.org', 'https://songs.example.org', None, 'id-1',
                          server_revision=None)
 
-    engine.run.assert_called_once_with(5)
+    engine.run.assert_called_once_with(5, ANY)
     assert link.server_revision == 4
     assert settings.value('songsync/server id') == ''
 
@@ -1277,3 +1277,22 @@ def test_failed_batch_keeps_earlier_batches(instance_a, server):
     sent = [link for link in instance_a.links.get_all_objects(SongLink) if link.server_revision]
     assert len(server.songs) == 1
     assert len(sent) == 1
+
+
+# Progress
+
+def test_run_reports_progress(instance_a, instance_b):
+    """A sync says how many songs it received so far, and how many it has sent of those to send"""
+    from songsync.lib.sync import Stage
+    instance_a.add_song('Amazing Grace.xml')
+    instance_a.add_song('What a friend we have in Jesus.xml')
+    sent, received = MagicMock(), MagicMock()
+
+    instance_a.engine.run(0, sent)
+    instance_b.engine.run(0, received)
+
+    assert [call.args for call in sent.call_args_list] == [
+        (Stage.RECEIVING, 0, 0), (Stage.PREPARING, 1, 2), (Stage.PREPARING, 2, 2),
+        (Stage.SENDING, 0, 2), (Stage.SENDING, 2, 2)]
+    assert [call.args for call in received.call_args_list] == [
+        (Stage.RECEIVING, 0, 0), (Stage.RECEIVING, 1, 0), (Stage.RECEIVING, 2, 0)]

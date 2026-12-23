@@ -72,6 +72,9 @@ out (after 5 seconds). Hover over the status to see the error.
    songs already here are updated in place.
 2. **Push.** Send the songs that are new here or edited since the last sync.
 
+While it runs, a window shows what the sync is doing and how many songs it has handled. OpenLP cannot be used until
+it is done, and the sync cannot be cancelled.
+
 The result window lists every song received, sent, deleted or restored, with the computer that changed it and
 when, filtered by the *All*, *Received*, *Sent* and *Conflicts* tabs. *Copy Log* copies the list as text.
 Besides conflicts it can show *Changed elsewhere meanwhile: next sync* (another computer pushed the song while
@@ -157,8 +160,9 @@ Every stored change gets a new, increasing revision number.
 - Use an `https://` server URL for anything beyond a local test: over `http://` the token and the songs travel
   unencrypted. The server in this repository speaks plain HTTP itself; on the internet, run it behind Caddy as
   described in [server/README.md](server/README.md#on-the-internet).
-- The sync runs on the UI thread, so OpenLP pauses while it runs (each request times out after 30 s; the checks when
-  OpenLP starts and closes after 5 s). The settings *Status* check runs in the background.
+- The sync runs on the UI thread, which OpenLP's song database needs; only its requests to the server run on another
+  thread, so the progress window keeps moving (each request times out after 30 s). The checks when OpenLP starts and
+  closes run wholly on the UI thread and time out after 5 s. The settings *Status* check runs in the background.
 - The plugin uses `qtawesome` for its icons, which OpenLP bundles.
 - The plugin uses relative imports and must stay a self-contained folder.
 - To test against a local server, see [server/README.md](server/README.md).

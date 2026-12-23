@@ -137,6 +137,19 @@ class Change(object):
     SENT = (SENT_NEW, SENT_UPDATE, SENT_DELETE, SENT_RESTORE)
 
 
+class Stage(object):
+    """What a sync is busy with, for the ``progress(stage, done, total)`` callback of :meth:`SyncEngine.run`."""
+    CONNECTING = 'connecting'
+    RECEIVING = 'receiving'
+    PREPARING = 'preparing'
+    SENDING = 'sending'
+    REFRESHING = 'refreshing'
+
+
+def no_progress(stage, done=0, total=0):
+    """The progress callback when nobody is watching."""
+
+
 class Choice(object):
     """How to resolve a :class:`Conflict`."""
     KEEP_MINE = 'mine'
@@ -279,6 +292,8 @@ class SyncClient(object):
         self.timeout = timeout
         # Optional protocol features of the server, from server_info().
         self.features = set()
+        # Makes the HTTP call. Replaced during a sync, to keep the UI alive while waiting for the server.
+        self.run_call = lambda call: call()
 
     @property
     def supports_deletions(self):
@@ -291,8 +306,8 @@ class SyncClient(object):
         if self.api_token:
             headers['Authorization'] = f'Bearer {self.api_token}'
         try:
-            response = requests.request(method, self.server_url + endpoint, headers=headers,
-                                        timeout=self.timeout, **kwargs)
+            response = self.run_call(lambda: requests.request(method, self.server_url + endpoint, headers=headers,
+                                                              timeout=self.timeout, **kwargs))
             response.raise_for_status()
         except requests.exceptions.RequestException as error:
             log.exception('SongSync request failed')
@@ -397,20 +412,24 @@ class SyncEngine(object):
         self.client = client
         self.openlyrics = OpenLyrics(songs_manager)
 
-    def run(self, cursor):
+    def run(self, cursor, progress=no_progress):
         """
         Pull the server's changes after ``cursor``, then push local changes.
 
         :param int cursor: The cursor saved by the previous sync.
+        :param progress: Called as ``progress(stage, done, total)``, see :class:`Stage`. ``total`` is 0 when unknown.
         :return: A :class:`SyncReport`; save its ``cursor`` for the next sync.
         """
         report = SyncReport(cursor=cursor)
         links = self._link_all_songs()
         # Includes tombstones, so songs deleted here are recognised and not imported again.
         by_uuid = {link.uuid: link for link in self.link_manager.get_all_objects(SongLink)}
-        for remote, revision in self.client.changes(cursor):
+        progress(Stage.RECEIVING, 0, 0)
+        # The server sends its changes in pages and does not say how many there are.
+        for done, (remote, revision) in enumerate(self.client.changes(cursor), start=1):
             self._apply_remote(remote, links, by_uuid, report)
             report.cursor = revision
+            progress(Stage.RECEIVING, done, 0)
         if report.conflicts:
             # Stop short of the first unresolved conflict, so the next sync fetches it again if the user decides
             # later. Changes after it are fetched again too, and skipped as already applied.
@@ -422,7 +441,7 @@ class SyncEngine(object):
             pairs += [(None, link) for link in self.link_manager.get_all_objects(SongLink)
                       if link.song_id is None and not link.deleted and link.server_revision is not None and
                       link.uuid not in skip]
-        self._push(pairs, report)
+        self._push(pairs, report, progress)
         return report
 
     def pending(self, cursor, local=True):
@@ -744,7 +763,7 @@ class SyncEngine(object):
             self.songs_manager.session.rollback()
         return imported
 
-    def _push(self, pairs, report):
+    def _push(self, pairs, report, progress=no_progress):
         """
         Send ``(song, link)`` pairs to the server and log the outcome of each. A pair whose song is None sends the
         link's song as deleted.
@@ -752,12 +771,18 @@ class SyncEngine(object):
         if not pairs:
             return
         by_uuid = {link.uuid: (song, link) for song, link in pairs}
-        payloads = [deletion_payload(link) if song is None else song_to_payload(song, self.openlyrics, link)
-                    for song, link in pairs]
+        payloads = []
+        for song, link in pairs:
+            payloads.append(deletion_payload(link) if song is None else song_to_payload(song, self.openlyrics, link))
+            progress(Stage.PREPARING, len(payloads), len(pairs))
         # In batches, so a large library stays under the server's request size limit. Each batch's outcome is
         # saved before the next is sent, so a failed batch leaves the earlier ones recorded.
+        done = 0
+        progress(Stage.SENDING, done, len(pairs))
         for batch in push_batches(payloads):
             self._record_push(self.client.push(batch), by_uuid, report)
+            done += len(batch)
+            progress(Stage.SENDING, done, len(pairs))
 
     def _record_push(self, reply, by_uuid, report):
         """Save and log the server's result for each song of one pushed batch."""

@@ -21,21 +21,23 @@
 """
 Tests for the song comparison and the SongSync dialogs.
 """
+import threading
 from datetime import date, datetime
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from PyQt5 import QtWidgets
+from PyQt5 import QtCore, QtWidgets
 
 from openlp.core.common.registry import Registry
 from openlp.core.widgets.toolbar import OpenLPToolbar
 
 from songsync.lib.conflictdialog import ConflictDialog, render_rows
+from songsync.lib.progressdialog import ProgressDialog
 from songsync.lib.reportdialog import SyncReportDialog, format_time
 from songsync.lib.restoredialog import RestoreDialog
 from songsync.lib.songdiff import ADDED, CHANGED, REMOVED, SAME, compare_songs, parse_song, verse_label
-from songsync.lib.sync import Change, Choice, Conflict, LogEntry, SyncError, SyncReport
+from songsync.lib.sync import Change, Choice, Conflict, LogEntry, Stage, SyncError, SyncReport
 
 
 def song_xml(title='Amazing Grace', verses=(('v1', 'Line one<br/>Line two'),), order='', authors=('John Newton',)):
@@ -685,3 +687,68 @@ def test_restore_menu_without_server_support(MockedDBManager, settings, state):
 
     assert 'does not keep' in mocked_box.call_args.args[1]
     MockedDialog.assert_not_called()
+
+
+# The progress window
+
+def test_progress_dialog_shows_stages(settings):
+    """The bar is busy while the total is unknown, and fills up once it is known"""
+    with ProgressDialog(None) as dialog:
+        assert dialog.isVisible()
+        assert dialog.progress_bar.maximum() == 0
+        dialog.show_progress(Stage.RECEIVING, 3)
+        assert '3' in dialog.status_label.text()
+        assert dialog.progress_bar.maximum() == 0
+        dialog.show_progress(Stage.SENDING, 0, 950)
+        assert dialog.progress_bar.maximum() == 0
+        dialog.show_progress(Stage.SENDING, 200, 950)
+        assert '200 of 950' in dialog.status_label.text()
+        assert (dialog.progress_bar.value(), dialog.progress_bar.maximum()) == (200, 950)
+        dialog.reject()
+        dialog.close()
+        assert dialog.isVisible()
+    assert not dialog.isVisible()
+
+
+def test_progress_dialog_waits_without_blocking(settings):
+    """Events are handled while a call runs on another thread, and its result or error comes back"""
+    handled = threading.Event()
+    QtCore.QTimer.singleShot(0, handled.set)
+
+    # Times out (False) when the UI thread is blocked.
+    assert ProgressDialog.wait_for(lambda: handled.wait(5)) is True
+    with pytest.raises(ZeroDivisionError):
+        ProgressDialog.wait_for(lambda: 1 / 0)
+
+
+@pytest.mark.parametrize('error', [None, SyncError('offline')])
+@patch('songsync.songsyncplugin.SyncClient')
+@patch('songsync.songsyncplugin.SyncEngine')
+@patch('songsync.songsyncplugin.DBManager')
+def test_sync_shows_progress(MockedDBManager, MockedEngine, MockedClient, settings, state, error):
+    """The window is up during a sync only, and requests no longer go through it afterwards"""
+    from songsync.songsyncplugin import SongSyncPlugin
+    Registry().register('songs_manager', MagicMock())
+    client = MockedClient.return_value
+    client.server_info.return_value = ('id', 1)
+    run_call = client.run_call
+    dialogs = []
+
+    def run(_cursor, progress):
+        dialogs.append(progress.__self__)
+        assert dialogs[0].isVisible()
+        assert client.run_call is dialogs[0].wait_for
+        if error:
+            raise error
+        return SyncReport()
+
+    MockedEngine.return_value.run.side_effect = run
+    plugin = SongSyncPlugin()
+    if error:
+        with pytest.raises(SyncError):
+            plugin.sync_songs()
+    else:
+        plugin.sync_songs()
+
+    assert not dialogs[0].isVisible()
+    assert client.run_call is run_call

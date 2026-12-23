@@ -44,10 +44,11 @@ from openlp.core.ui.style import is_ui_theme_dark
 
 from .lib.db import SongLink, init_schema
 from .lib.conflictdialog import ConflictDialog
+from .lib.progressdialog import ProgressDialog
 from .lib.reportdialog import SyncReportDialog
 from .lib.restoredialog import RestoreDialog
 from .lib.settingstab import SongSyncTab
-from .lib.sync import CHECK_TIMEOUT, Change, SyncClient, SyncEngine, SyncError
+from .lib.sync import CHECK_TIMEOUT, Change, Stage, SyncClient, SyncEngine, SyncError
 
 log = logging.getLogger(__name__)
 
@@ -340,7 +341,7 @@ class SongSyncPlugin(Plugin):
 
     def sync_songs(self):
         """
-        Pull the server's changes, then push local ones.
+        Pull the server's changes, then push local ones, showing the progress in a window.
 
         :return: A :class:`~.lib.sync.SyncReport`.
         :raises SyncError: When the sync fails.
@@ -348,6 +349,17 @@ class SongSyncPlugin(Plugin):
         songs_manager = self._songs_manager()
         server_url = self.settings.value('songsync/server url').strip().rstrip('/')
         client = self._client(server_url)
+        run_call = client.run_call
+        with ProgressDialog(self.main_window) as dialog:
+            client.run_call = dialog.wait_for
+            try:
+                return self._run_sync(songs_manager, server_url, client, dialog.show_progress)
+            finally:
+                # The client is used again to resolve conflicts, without this window to block OpenLP meanwhile.
+                client.run_call = run_call
+
+    def _run_sync(self, songs_manager, server_url, client, progress):
+        """The sync itself, for :meth:`sync_songs`."""
         server_id, server_revision = client.server_info()
         cursor, same_server = self._server_state(server_url, server_id, server_revision)
         if not same_server:
@@ -362,9 +374,10 @@ class SongSyncPlugin(Plugin):
         # Kept for resolving this sync's conflicts afterwards.
         self.engine = engine = SyncEngine(songs_manager, self.manager, client)
         try:
-            report = engine.run(cursor)
+            report = engine.run(cursor, progress)
         finally:
             # Songs may have been pulled even if the push then failed.
+            progress(Stage.REFRESHING)
             Registry().execute('songs_load_list')
         self.settings.setValue('songsync/cursor', report.cursor)
         self.settings.setValue('songsync/cursor server', server_url)

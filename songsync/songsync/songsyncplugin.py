@@ -52,12 +52,13 @@ from .lib.sync import CHECK_TIMEOUT, Change, Stage, SyncClient, SyncEngine, Sync
 
 log = logging.getLogger(__name__)
 
-__version__ = '0.4.0'
+__version__ = '0.4.1'
 
 # Settings.value() raises KeyError for unknown keys, and State calls set_status() (which reads
 # 'songsync/status') while the plugin is being constructed, so the defaults must exist before then.
 __default_settings__ = {
-    'songsync/status': PluginStatus.Inactive,
+    # Active from the start: installing it is choosing it, and it does nothing by itself until a server is set.
+    'songsync/status': PluginStatus.Active,
     'songsync/server url': '',
     'songsync/api token': '',
     # This computer's name as shown on the server and to other computers (e.g. Church, Home). Empty: the host name.

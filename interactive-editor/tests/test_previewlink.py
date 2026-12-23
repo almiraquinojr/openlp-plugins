@@ -25,7 +25,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from interactiveeditor.lib.previewlink import PreviewLink
+from interactiveeditor.lib.previewlink import CustomPreviewLink, SongPreviewLink
 from openlp.core.common.registry import Registry
 from openlp.core.lib.serviceitem import ServiceItem
 
@@ -55,13 +55,13 @@ def _texts(item):
 def test_live_is_refused():
     """Unsaved edits can never be linked to Live"""
     with pytest.raises(ValueError):
-        PreviewLink(MagicMock(is_live=True))
+        SongPreviewLink(MagicMock(is_live=True))
 
 
 def test_update_leaves_the_original_alone(controller):
     """The edits are shown on a copy: the original shares its slides with the service"""
     original = controller.service_item
-    PreviewLink(controller).update([('v1', 'New\n[--}{--]\nlines'), ('c1', 'Chorus')], 'Blue', 1)
+    SongPreviewLink(controller).update([('v1', 'New\n[--}{--]\nlines'), ('c1', 'Chorus')], 'Blue', 1)
     assert _texts(controller.service_item) == ['New', 'lines', 'Chorus']
     assert [slide['verse'] for slide in controller.service_item.slides] == ['V1', 'V1', 'C1']
     assert controller.service_item is not original
@@ -72,14 +72,14 @@ def test_update_leaves_the_original_alone(controller):
 
 def test_theme_change(controller):
     """A new theme is applied to the panel"""
-    PreviewLink(controller).update([('v1', 'New')], 'Red', 0)
+    SongPreviewLink(controller).update([('v1', 'New')], 'Red', 0)
     assert controller.service_item.theme == 'Red'
     controller._set_theme.assert_called_once_with(controller.service_item)
 
 
 def test_moving_the_cursor_only_changes_slide(controller):
     """The slides are not rendered again when only the cursor moved"""
-    link = PreviewLink(controller)
+    link = SongPreviewLink(controller)
     link.update([('v1', 'New'), ('v2', 'Two')], 'Blue', 1)
     controller.preview_display.load_verses.reset_mock()
     link.update([('v1', 'New'), ('v2', 'Two')], 'Blue', 0)
@@ -91,7 +91,7 @@ def test_moving_the_cursor_only_changes_slide(controller):
 def test_finish(controller, restore):
     """Cancelling puts the song back; saving does not. Later updates are ignored"""
     original = controller.service_item
-    link = PreviewLink(controller)
+    link = SongPreviewLink(controller)
     link.update([('v1', 'New')], 'Red', 0)
     edited = controller.service_item
     link.finish(restore)
@@ -101,7 +101,7 @@ def test_finish(controller, restore):
 
 def test_something_else_sent_to_preview(controller):
     """When another item was sent to Preview meanwhile, it is left there"""
-    link = PreviewLink(controller)
+    link = SongPreviewLink(controller)
     link.update([('v1', 'New')], 'Blue', 0)
     other = controller.service_item = ServiceItem(None)
     link.update([('v1', 'Newer')], 'Blue', 0)
@@ -112,7 +112,7 @@ def test_something_else_sent_to_preview(controller):
 def test_closed_while_rendering(controller):
     """Rendering runs the event loop: edits are not shown when the editor was cancelled meanwhile"""
     original = controller.service_item
-    link = PreviewLink(controller)
+    link = SongPreviewLink(controller)
 
     def cancel(text, item):
         link.finish(restore=True)
@@ -125,5 +125,12 @@ def test_closed_while_rendering(controller):
 def test_uppercase_songs(controller, settings):
     """OpenLP's uppercase songs setting is followed"""
     settings.setValue('songs/uppercase songs', True)
-    PreviewLink(controller).update([('v1', 'New')], 'Blue', 0)
+    SongPreviewLink(controller).update([('v1', 'New')], 'Blue', 0)
     assert _texts(controller.service_item) == ['{uc}New{/uc}']
+
+
+def test_custom_slides(controller):
+    """Custom slides are shown as they are: with their empty lines, and also when they are empty"""
+    CustomPreviewLink(controller).update(['One\n\ntwo', '', 'Three'], 'Blue', 2)
+    assert _texts(controller.service_item) == ['One\n\ntwo', '', 'Three']
+    assert [slide['verse'] for slide in controller.service_item.slides] == ['1', '2', '3']

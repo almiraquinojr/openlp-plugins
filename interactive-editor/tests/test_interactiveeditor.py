@@ -26,8 +26,8 @@ from unittest.mock import MagicMock, patch
 
 from PyQt5 import QtCore, QtGui, QtTest, QtWidgets
 
-from interactiveeditor.lib.interactiveeditor import FORCED, OPTIONAL, EditorSlide, SlideSplit, find_sections, \
-    find_slide_splits, join_section_lines, render_thumbnail, short_tag, \
+from interactiveeditor.lib.interactiveeditor import find_sections, find_slide_splits, join_section_lines, short_tag
+from interactiveeditor.lib.slideeditor import FORCED, OPTIONAL, EditorSlide, SlideSplit, render_thumbnail, \
     _slide_numbers_text
 from interactiveeditor.lib.verselabels import TAG_COLORS, from_visual_tag, to_visual_tag
 from openlp.core.lib.theme import Theme
@@ -203,7 +203,7 @@ class TestInteractiveEditorWidget:
         editor._preview_display = mock_display
         editor._is_preview_ready = True
 
-        with patch('interactiveeditor.lib.interactiveeditor.Registry') as mocked_registry, \
+        with patch('interactiveeditor.lib.slideeditor.Registry') as mocked_registry, \
              patch.object(editor, '_update_preview') as mocked_update_preview:
             mocked_registry.return_value.get.return_value = mock_theme_manager
 
@@ -253,10 +253,10 @@ class TestInteractiveEditorWidget:
         # WHEN / THEN: The cursor in the verse is on slide 0, in the chorus on slide 1
         self._cursor_to(editor, 'Line 1')
         assert editor.current_slide_index() == 0
-        assert editor._slides[0].verse_def == 'v1'
+        assert editor._slides[0].label == 'v1'
         self._cursor_to(editor, 'Chorus line')
         assert editor.current_slide_index() == 1
-        assert editor._slides[1].verse_def == 'c1'
+        assert editor._slides[1].label == 'c1'
 
     def test_current_slide_with_splits(self, editor):
         """Test that each part between forced splits is its own slide"""
@@ -866,7 +866,7 @@ class TestInteractiveEditorWidget:
         editor.refresh_slides()
 
         # THEN: Each Renderer page is a slide, only the chorus overflows, and the editor's theme was used
-        assert [(slide.verse_def, slide.text, slide.overflows) for slide in editor._slides] == [
+        assert [(slide.label, slide.text, slide.overflows) for slide in editor._slides] == [
             ('v1', 'Short', False), ('c1', 'long one', True), ('c1', 'long two', True),
             ('v2', 'long a', False), ('v2', 'long b', False)]
         assert received == [['C1']]

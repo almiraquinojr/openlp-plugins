@@ -1,4 +1,4 @@
-# Tests the plugins on Linux, and tests and builds the installers: installer/openlp-plugins.iss for Windows and
+# Tests the plugins on Linux, and tests and builds the installers: installer/openlp-toolbox.iss for Windows and
 # installer/install.sh for macOS and Linux. Nothing runs on macOS here: test there by hand.
 # Changes are collected on develop, and released by merging that into main.
 # On main it also publishes a GitHub Release with both attached, when a plugin's version was raised since the last one.
@@ -8,7 +8,7 @@ name: Installers
 on:
   push:
     branches: [main]
-    paths: ['songselect/**', 'interactive-editor/**', 'songsync/**', 'wps-office/**', 'plugin-updates/**', 'installer/**', 'requirements-dev.txt', 'LICENSE', '.github/workflows/installer.yml']
+    paths: ['songselect/**', 'interactive-editor/**', 'songsync/**', 'wps-office/**', 'service-automation/**', 'tweaks/**', 'toolbox-updates/**', 'installer/**', 'requirements-dev.txt', 'LICENSE', '.github/workflows/installer.yml']
   pull_request:   # Always, also for other files: the branches only take pull requests that passed
   workflow_dispatch:
     inputs:
@@ -81,13 +81,13 @@ jobs:
 
       - name: Build the installer
         run: |
-          & $env:ISCC installer/openlp-plugins.iss
+          & $env:ISCC installer/openlp-toolbox.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
 
       - uses: actions/upload-artifact@v7
         with:
-          name: OpenLP-Plugins-Setup
-          path: dist/OpenLP-Plugins-Setup.exe
+          name: OpenLP-Toolbox-Setup
+          path: dist/OpenLP-Toolbox-Setup.exe
           if-no-files-found: error
 
   macos-linux:
@@ -104,21 +104,22 @@ jobs:
           python-version: '3.11'
 
       - name: Install PyQt5
-        run: python3 -m pip install PyQt5
+        # As in requirements-dev.txt: 5.15.12 sometimes crashes or hangs when it looks up where its settings are
+        run: python3 -m pip install 'PyQt5<5.15.12'
 
       - name: Test the installer
         env:
           REQUIRE_QT: 1
         run: bash installer/install-test.sh
 
-      - name: Build the archive, and the updates for Plugin Updates
+      - name: Build the archive, and the updates for Toolbox Updates
         run: |
           bash installer/build-tar.sh
           python3 installer/build_updates.py
 
       - uses: actions/upload-artifact@v7
         with:
-          name: OpenLP-Plugins-macOS-Linux
+          name: OpenLP-Toolbox-macOS-Linux
           path: dist
           if-no-files-found: error
 
@@ -148,12 +149,12 @@ jobs:
       - name: Test the plugins
         run: |
           failed=0
-          for plugin in songselect interactive-editor songsync plugin-updates; do
+          for plugin in songselect interactive-editor songsync service-automation tweaks toolbox-updates; do
             (cd "$plugin" && python -m pytest) || failed=1
           done
           exit $failed
 
-  # The other plugins are the same on every system; this one is only for Windows. Plugin Updates is tested here too, as
+  # The other plugins are the same on every system; this one is only for Windows. Toolbox Updates is tested here too, as
   # replacing files is different on Windows.
   wps-office:
     runs-on: windows-latest
@@ -176,8 +177,8 @@ jobs:
         working-directory: wps-office
         run: python -m pytest
 
-      - name: Test Plugin Updates
-        working-directory: plugin-updates
+      - name: Test Toolbox Updates
+        working-directory: toolbox-updates
         run: python -m pytest
 
   release:
@@ -202,5 +203,5 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "OpenLP Plugins $TAG" --generate-notes --latest
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "OpenLP Toolbox $TAG" --generate-notes --latest
           fi

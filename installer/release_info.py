@@ -14,7 +14,9 @@ PLUGIN_FILES = [
     'interactive-editor/interactiveeditor/interactiveeditorplugin.py',
     'songsync/songsync/songsyncplugin.py',
     'wps-office/wpsoffice/wpsofficeplugin.py',
-    'plugin-updates/pluginupdates/pluginupdatesplugin.py',
+    'service-automation/serviceautomation/serviceautomationplugin.py',
+    'tweaks/tweaks/tweaksplugin.py',
+    'toolbox-updates/toolboxupdates/toolboxupdatesplugin.py',
 ]
 RELEASE_TAG = re.compile(r'\d{4}\.\d\d\.\d\d(\.\d+)?')
 VERSION_LINE = re.compile(r"^__version__ = '(\d+(?:\.\d+)*)'", re.MULTILINE)

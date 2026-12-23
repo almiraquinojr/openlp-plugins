@@ -9,7 +9,7 @@
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-sandbox=$(mktemp -d "${TMPDIR:-/tmp}/openlp-plugins-installer-test.XXXXXX")
+sandbox=$(mktemp -d "${TMPDIR:-/tmp}/openlp-toolbox-installer-test.XXXXXX")
 sandbox=$(cd "$sandbox" && pwd -P)
 failures=0
 openlp_pid=''
@@ -45,7 +45,7 @@ mkdir -p "$sandbox/settings"
 
 archive=$(BUILD_DATE=2026.12.23.1 bash "$repo/installer/build-tar.sh" "$sandbox/dist")
 tar -C "$sandbox" -xzf "$archive"
-setup="$sandbox/OpenLP-Plugins/install.sh"
+setup="$sandbox/OpenLP-Toolbox/install.sh"
 
 # Runs the installer without a terminal. Leaves its output in $output and its exit code in $code.
 run() {
@@ -88,13 +88,15 @@ source_of() {
         songselect) echo "$repo/songselect/songselect" ;;
         interactiveeditor) echo "$repo/interactive-editor/interactiveeditor" ;;
         songsync) echo "$repo/songsync/songsync" ;;
-        pluginupdates) echo "$repo/plugin-updates/pluginupdates" ;;
+        serviceautomation) echo "$repo/service-automation/serviceautomation" ;;
+        tweaks) echo "$repo/tweaks/tweaks" ;;
+        toolboxupdates) echo "$repo/toolbox-updates/toolboxupdates" ;;
     esac
 }
-# Exactly these plugins and Plugin Updates are there, each with exactly the files of the repository
+# Exactly these plugins and Toolbox Updates are there, each with exactly the files of the repository
 has_exactly() {
     local name
-    set -- "$@" pluginupdates
+    set -- "$@" toolboxupdates
     same "$(ls -A "$contrib/plugins" | sort | tr '\n' ' ')" "$(printf '%s\n' "$@" | sort | tr '\n' ' ')" || return 1
     same "$(ls -A "$contrib")" plugins || return 1
     for name in "$@"; do
@@ -108,6 +110,12 @@ add_leftovers() {
     echo old >"$contrib/plugins/$1/lib/dropped_module.py"
     echo old >"$contrib/plugins/$1/__pycache__/x.pyc"
     echo old >"$contrib/plugins/$1/lib/__pycache__/x.pyc"
+}
+# Toolbox Updates under its old name, as an earlier release installed it
+add_old_updater() {
+    cp -R "$(source_of toolboxupdates)" "$contrib/plugins/pluginupdates"
+    mv "$contrib/plugins/pluginupdates/toolboxupdatesplugin.py" "$contrib/plugins/pluginupdates/pluginupdatesplugin.py"
+    add_leftovers pluginupdates
 }
 add_data() {
     mkdir -p "$1/songsync" "$1/songs"
@@ -137,11 +145,11 @@ data_folder_shown() { run --show; printf '%s\n' "$output" | sed -n 's/^Data fold
 echo 'First install, no OpenLP data yet'
 run --unattended
 check 'it succeeds' same "$code" 0
-check 'all plugins are installed' has_exactly songselect interactiveeditor songsync
+check 'all plugins are installed' has_exactly songselect interactiveeditor songsync serviceautomation tweaks
 check 'nothing to back up, no backup made' same "$(backup_count)" 0
 
-check 'it knows its build date' holds "$("$BASH" "$setup" --help)" 'OpenLP Plugins (2026.12.23.1)'
-check 'it also runs from the repository' holds "$("$BASH" "$repo/installer/install.sh" --help)" 'OpenLP Plugins (the repo'
+check 'it knows its build date' holds "$("$BASH" "$setup" --help)" 'OpenLP Toolbox (2026.12.23.1)'
+check 'it also runs from the repository' holds "$("$BASH" "$repo/installer/install.sh" --help)" 'OpenLP Toolbox (the repo'
 
 echo 'Newer and older plugins'
 songsync_file=$contrib/plugins/songsync/songsyncplugin.py
@@ -161,12 +169,12 @@ check 'the list shows the newer version' holds "$output" "SongSync ${songsync_ve
 for version in 0.0.99 "$songsync_version" nonsense; do
     set_version "$version"
     run --unattended
-    check "$version is replaced" has_exactly songselect interactiveeditor songsync
+    check "$version is replaced" has_exactly songselect interactiveeditor songsync serviceautomation tweaks
 done
 set_version 99.0.0
 run --plugins songselect,interactiveeditor
 check 'a newer one can still be removed' has_exactly songselect interactiveeditor
-run --plugins songselect,interactiveeditor,songsync
+run --plugins songselect,interactiveeditor,songsync,serviceautomation,tweaks
 
 echo 'Choosing plugins'
 add_leftovers songsync
@@ -201,7 +209,9 @@ print(json.dumps({"parts": pathlib.Path(sys.argv[1]).parts, "json_meta": {"class
 save_data_path "$moved_json"
 check 'it is read from the settings' same "$(data_folder_shown)" "$moved"
 add_data "$moved" moved
+add_old_updater
 run --unattended
+check 'Toolbox Updates is removed under its old name' holds "$output" 'Removed: Plugin Updates'
 check 'the same plugins are installed, in the usual place' has_exactly songselect songsync
 check 'the backup is of the moved folder' same "$(cat "$(last_backup)/songs/songs.sqlite")" 'songs moved'
 save_data_path '{"unknown": 1}'
@@ -277,7 +287,7 @@ run_in_terminal $'3\n\nn\n'
 check 'not confirming a removal changes nothing' has_exactly songselect songsync
 run_in_terminal $'2\n3\n\ny\n'
 check 'it succeeds' same "$code" 0
-check 'it starts from the installed plugins' holds "$output" '2 [ ] Interactive Song Editor'
+check 'it starts from the installed plugins' holds "$output" '2 [ ] Interactive Editor'
 check 'the choice is installed' has_exactly songselect interactiveeditor
 
 echo 'Asking in windows'

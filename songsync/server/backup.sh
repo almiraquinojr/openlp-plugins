@@ -5,7 +5,7 @@
 # signed in as the VM itself (instance principal), so no keys are stored here.
 #
 # Settings come from the environment or from .env next to this script. Run it from cron, for example nightly:
-#   15 3 * * * $HOME/openlp-plugins/songsync/server/backup.sh >> $HOME/songsync-backups/backup.log 2>&1
+#   15 3 * * * $HOME/openlp-toolbox/songsync/server/backup.sh >> $HOME/songsync-backups/backup.log 2>&1
 set -euo pipefail
 
 cd "$(dirname "$0")"

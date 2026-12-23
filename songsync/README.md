@@ -22,10 +22,9 @@ It installs next to an official OpenLP build: you copy a folder, nothing in Open
 ## Install
 
 1. Install the plugin as described in [the main README](../README.md#install).
-2. Start OpenLP, open *Settings > Manage Plugins*, select **SongSync** and set it to *Active*.
-3. In *Settings > Configure OpenLP > SongSync*, enter a name for this computer, the server URL and the API
+2. Start OpenLP. In *Settings > Configure OpenLP > SongSync*, enter a name for this computer, the server URL and the API
    token (see [Settings](#settings)). Wait for *Status* to show a green *Connected*.
-4. Run *Tools > Sync Songs*, or press the sync button in the Songs toolbar.
+3. Run *Tools > Sync Songs*, or press the sync button in the Songs toolbar.
 
 ## Update
 
@@ -136,7 +135,7 @@ which returns no songs.
 **Push:** `POST <server>/api/songs/sync`
 
 ```json
-{"client": "openlp-songsync", "version": "0.4.0", "protocol": 1, "instance": "Church",
+{"client": "openlp-songsync", "version": "0.4.1", "protocol": 1, "instance": "Church",
  "songs": [{"uuid": "…", "title": "…", "last_modified": "…", "openlyrics": "<song …>", "base_revision": 7}]}
 ```
 

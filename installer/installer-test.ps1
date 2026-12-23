@@ -5,7 +5,7 @@
 .DESCRIPTION
     Everything happens in a temporary folder: OpenLP's plugins (/DIR), its data folder (/DATADIR), the backups
     (/BACKUPDIR) and the registry key the data path is read from (/OPENLPREGKEY, under
-    HKCU\Software\OpenLPPluginsInstallerTest). The test build has its own IDs, also for the old separate installers it
+    HKCU\Software\OpenLPToolboxInstallerTest). The test build has its own IDs, also for the old separate installers it
     takes over from, so it never touches a real install, OpenLP's data or OpenLP's settings. OpenLP must not be running.
 
 .EXAMPLE
@@ -26,12 +26,12 @@ if (-not $Iscc) {
     if (-not $Iscc) { throw 'ISCC.exe (Inno Setup 6) not found. Install it, or pass -Iscc <path>.' }
 }
 
-$sandbox = Join-Path ([IO.Path]::GetTempPath()) "openlp-plugins-installer-test-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+$sandbox = Join-Path ([IO.Path]::GetTempPath()) "openlp-toolbox-installer-test-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
 $contrib = Join-Path $sandbox 'contrib'
 $dataDir = Join-Path $sandbox 'data'
 $movedDataDir = Join-Path $sandbox 'Música da igreja\OpenLP'   # non-ASCII and a space: escaped in OpenLP's JSON
 $backupDir = Join-Path $sandbox 'backups'
-$regKey = 'Software\OpenLPPluginsInstallerTest\advanced'
+$regKey = 'Software\OpenLPToolboxInstallerTest\advanced'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $appId = '{3E9A5D17-0C42-4B86-A1F3-7D2E8C6B9054}'
 $oldIds = @{ songsync = '{91B7D3E0-5A6C-4F28-8D14-C0E2A7F6B385}'; interactiveeditor = '{C84F2A6D-7B19-4E53-90AE-15D8B3E7F062}' }
@@ -40,7 +40,9 @@ $sources = [ordered]@{
     interactiveeditor = "$repo\interactive-editor\interactiveeditor"
     songsync          = "$repo\songsync\songsync"
     wpsoffice         = "$repo\wps-office\wpsoffice"
-    pluginupdates     = "$repo\plugin-updates\pluginupdates"
+    serviceautomation = "$repo\service-automation\serviceautomation"
+    tweaks            = "$repo\tweaks\tweaks"
+    toolboxupdates    = "$repo\toolbox-updates\toolboxupdates"
 }
 $failures = 0
 
@@ -74,6 +76,13 @@ function Add-OldInstall([string]$Plugin, [string]$Location) {
     Set-ItemProperty "$uninstallKey\$($oldIds[$Plugin])_is1" -Name InstallLocation -Value $Location
 }
 
+function Add-OldUpdater {
+    <# Toolbox Updates under its old name, as an earlier release installed it #>
+    Copy-Item -Recurse "$($sources.toolboxupdates)" "$contrib\plugins\pluginupdates"
+    Rename-Item "$contrib\plugins\pluginupdates\toolboxupdatesplugin.py" 'pluginupdatesplugin.py'
+    Add-Leftovers 'pluginupdates'
+}
+
 function Set-PluginVersion([string]$Version) {
     <# Of the installed SongSync #>
     $file = "$contrib\plugins\songsync\songsyncplugin.py"
@@ -95,8 +104,8 @@ function Invoke-Setup([string[]]$Arguments) {
 }
 
 function Test-Installed([string[]]$Plugins) {
-    <# Exactly these plugins and Plugin Updates are there, each with exactly the files of the repository #>
-    $Plugins += 'pluginupdates'
+    <# Exactly these plugins and Toolbox Updates are there, each with exactly the files of the repository #>
+    $Plugins += 'toolboxupdates'
     $folders = @(Get-ChildItem "$contrib\plugins" -Directory -ErrorAction SilentlyContinue | ForEach-Object Name)
     if (Compare-Object @($Plugins | Sort-Object) @($folders | Sort-Object)) {
         Write-Host "        found: $($folders -join ', ')"
@@ -120,14 +129,14 @@ try {
     New-Item -ItemType Directory -Force $sandbox | Out-Null
     Write-Host "Building a test installer in $sandbox"
     & $Iscc /Q "/O$sandbox" '/FSetup-test' "/DAppId={$appId" "/DOldSongSyncId=$($oldIds.songsync)" `
-        "/DOldEditorId=$($oldIds.interactiveeditor)" "$repo\installer\openlp-plugins.iss"
+        "/DOldEditorId=$($oldIds.interactiveeditor)" "$repo\installer\openlp-toolbox.iss"
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
     $setup = Join-Path $sandbox 'Setup-test.exe'
     $data = "/DATADIR=`"$dataDir`""
 
     Write-Host 'First install, no OpenLP data yet'
     Invoke-Setup @($data)
-    Check (Test-Installed @('songselect', 'interactiveeditor', 'songsync', 'wpsoffice')) 'all plugins are installed'
+    Check (Test-Installed @('songselect', 'interactiveeditor', 'songsync', 'wpsoffice', 'serviceautomation', 'tweaks')) 'all plugins are installed'
     Check ((Get-Backups).Count -eq 0) 'nothing to back up, no backup made'
     Check (Test-Path "$contrib\uninstall\unins000.exe") 'the uninstaller is outside the plugins folder'
 
@@ -144,19 +153,19 @@ try {
     foreach ($version in '0.0.99', $bundled, 'nonsense') {
         Set-PluginVersion $version
         Invoke-Setup @($data)
-        Check (Test-Installed @('songselect', 'interactiveeditor', 'songsync', 'wpsoffice')) "$version is replaced"
+        Check (Test-Installed @('songselect', 'interactiveeditor', 'songsync', 'wpsoffice', 'serviceautomation', 'tweaks')) "$version is replaced"
     }
     Set-PluginVersion '99.0.0'
-    Invoke-Setup @($data, '/COMPONENTS="songselect,interactiveeditor,wpsoffice"')
-    Check (Test-Installed @('songselect', 'interactiveeditor', 'wpsoffice')) 'a newer one can still be removed'
-    Invoke-Setup @($data, '/COMPONENTS="songselect,interactiveeditor,songsync,wpsoffice"')
+    Invoke-Setup @($data, '/COMPONENTS="songselect,interactiveeditor,wpsoffice,serviceautomation,tweaks"')
+    Check (Test-Installed @('songselect', 'interactiveeditor', 'wpsoffice', 'serviceautomation', 'tweaks')) 'a newer one can still be removed'
+    Invoke-Setup @($data, '/COMPONENTS="songselect,interactiveeditor,songsync,wpsoffice,serviceautomation,tweaks"')
 
     Write-Host 'Choosing plugins'
     Add-Leftovers 'songsync'
     Add-Leftovers 'interactiveeditor'
     New-FakeData $dataDir 'v1'
-    Invoke-Setup @($data, '/COMPONENTS="songselect,songsync,wpsoffice"')
-    Check (Test-Installed @('songselect', 'songsync', 'wpsoffice')) 'the plugin left out is removed, stale files are gone'
+    Invoke-Setup @($data, '/COMPONENTS="songselect,songsync,wpsoffice,serviceautomation,tweaks"')
+    Check (Test-Installed @('songselect', 'songsync', 'wpsoffice', 'serviceautomation', 'tweaks')) 'the plugin left out is removed, stale files are gone'
     Check ((Get-Content "$dataDir\songsync\songsync.sqlite" -Raw) -eq 'songsync db v1') 'the data folder is untouched'
     $backups = Get-Backups
     Check ($backups.Count -eq 1) 'one backup made'
@@ -177,13 +186,15 @@ try {
     New-Item -Force "HKCU:\$regKey" | Out-Null
     Set-ItemProperty "HKCU:\$regKey" -Name 'data path' -Value $json
     Start-Sleep -Seconds 1   # backup folders are named to the second
+    Add-OldUpdater
     Invoke-Setup @()
-    Check (Test-Installed @('songselect', 'songsync', 'wpsoffice')) 'the same plugins are installed'
+    Check (-not (Test-Path "$contrib\plugins\pluginupdates")) 'Toolbox Updates is removed under its old name'
+    Check (Test-Installed @('songselect', 'songsync', 'wpsoffice', 'serviceautomation', 'tweaks')) 'the same plugins are installed'
     Check ((Get-Content "$((Get-Backups)[-1].FullName)\songsync\songsync.sqlite" -Raw) -eq 'songsync db moved') `
         'backup taken from the moved data folder'
 
     Write-Host 'Uninstall'
-    foreach ($plugin in 'songselect', 'songsync', 'wpsoffice') {
+    foreach ($plugin in 'songselect', 'songsync', 'wpsoffice', 'serviceautomation', 'tweaks') {
         New-Item -ItemType Directory -Force "$contrib\plugins\$plugin\lib\__pycache__" | Out-Null
         Set-Content "$contrib\plugins\$plugin\lib\__pycache__\x.pyc" 'bytecode'
         Set-Content "$contrib\plugins\$plugin\lib\new_module.py" '# of a version that came another way'
@@ -226,7 +237,7 @@ try {
     Check (-not (Get-ChildItem $contrib -Recurse -File)) 'uninstalling leaves no files behind'
 }
 finally {
-    Remove-Item -Recurse -Force 'HKCU:\Software\OpenLPPluginsInstallerTest' -ErrorAction SilentlyContinue
+    Remove-Item -Recurse -Force 'HKCU:\Software\OpenLPToolboxInstallerTest' -ErrorAction SilentlyContinue
     foreach ($id in @($appId) + $oldIds.Values) {
         Remove-Item -Recurse -Force -LiteralPath "$uninstallKey\${id}_is1" -ErrorAction SilentlyContinue
     }

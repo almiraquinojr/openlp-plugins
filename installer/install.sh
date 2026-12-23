@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
-# OpenLP Plugins - installer for macOS and Linux. The Windows one is openlp-plugins.iss; they do the same job.
+# OpenLP Toolbox - installer for macOS and Linux. The Windows one is openlp-toolbox.iss; they do the same job.
 #
 # It installs for the current user only, into the folder OpenLP 3.1.x loads community plugins from. Run it with --help
-# for its options. It runs from an unpacked OpenLP-Plugins.tar.gz (see build-tar.sh) or from the repository.
+# for its options. It runs from an unpacked OpenLP-Toolbox.tar.gz (see build-tar.sh) or from the repository.
 #
 # macOS has bash 3.2 and no Python: keep to what those have (no associative arrays, mapfile, ${x,,} or "${empty[@]}").
 
 [ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"
 set -euo pipefail
 
-readonly PLUGINS='songselect interactiveeditor songsync'
+readonly PLUGINS='songselect interactiveeditor songsync serviceautomation tweaks'
 # Comes with any choice: it offers updates of the plugins in OpenLP
-readonly UPDATER=pluginupdates
+readonly UPDATER=toolboxupdates
+# What it was called before. With both, updates would be offered twice.
+readonly OLD_UPDATER=pluginupdates
 readonly MAX_BACKUPS=5
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 readonly HERE
@@ -21,7 +23,7 @@ readonly BUILD_DATE
 
 usage() {
     cat <<USAGE
-OpenLP Plugins ($BUILD_DATE) - installs, updates and removes plugins for OpenLP 3.1.x
+OpenLP Toolbox ($BUILD_DATE) - installs, updates and removes plugins for OpenLP 3.1.x
 
 Usage: bash install.sh [options]
 
@@ -51,17 +53,21 @@ die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 title_of() {
     case $1 in
         songselect) echo 'SongSelect in Your Browser' ;;
-        interactiveeditor) echo 'Interactive Song Editor' ;;
+        interactiveeditor) echo 'Interactive Editor' ;;
         songsync) echo 'SongSync' ;;
-        "$UPDATER") echo 'Plugin Updates' ;;
+        serviceautomation) echo 'Service Automation' ;;
+        tweaks) echo 'Tweaks' ;;
+        "$UPDATER") echo 'Toolbox Updates' ;;
     esac
 }
 
 summary_of() {
     case $1 in
         songselect) echo 'import songs from CCLI SongSelect' ;;
-        interactiveeditor) echo 'edit lyrics next to their slides' ;;
+        interactiveeditor) echo 'edit songs and custom slides next to how they look' ;;
         songsync) echo 'keep songs the same on several computers' ;;
+        serviceautomation) echo 'start items at a time or after another one, and a countdown' ;;
+        tweaks) echo 'small corrections of OpenLP, to choose from' ;;
     esac
 }
 
@@ -74,7 +80,9 @@ source_of() {
         songselect) echo "$HERE/../songselect/songselect" ;;
         interactiveeditor) echo "$HERE/../interactive-editor/interactiveeditor" ;;
         songsync) echo "$HERE/../songsync/songsync" ;;
-        "$UPDATER") echo "$HERE/../plugin-updates/pluginupdates" ;;
+        serviceautomation) echo "$HERE/../service-automation/serviceautomation" ;;
+        tweaks) echo "$HERE/../tweaks/tweaks" ;;
+        "$UPDATER") echo "$HERE/../toolbox-updates/toolboxupdates" ;;
     esac
 }
 
@@ -308,7 +316,7 @@ ask_osascript() {
     osascript - "$@" <<'SCRIPT'
 on run argv
     set {question, yes} to argv
-    display dialog question with title "OpenLP Plugins" buttons {"Cancel", yes} default button 2 cancel button 1
+    display dialog question with title "OpenLP Toolbox" buttons {"Cancel", yes} default button 2 cancel button 1
 end run
 SCRIPT
 }
@@ -338,9 +346,9 @@ confirm() {
         osascript)
             ask_osascript "$1" "$2" >/dev/null 2>&1
             ;;
-        zenity) zenity --question --no-markup --title='OpenLP Plugins' --text="$1" --ok-label="$2" \
+        zenity) zenity --question --no-markup --title='OpenLP Toolbox' --text="$1" --ok-label="$2" \
             --cancel-label='Cancel' 2>/dev/null ;;
-        kdialog) kdialog --title 'OpenLP Plugins' --yes-label "$2" --no-label 'Cancel' --yesno "$1" 2>/dev/null ;;
+        kdialog) kdialog --title 'OpenLP Toolbox' --yes-label "$2" --no-label 'Cancel' --yesno "$1" 2>/dev/null ;;
         *)
             printf '%s\n%s? [y/N] ' "$1" "$2"
             read -r answer || return 1
@@ -371,7 +379,7 @@ choose_plugins() {
                 if contains "$chosen" "$name"; then state=TRUE; fi
                 args+=("$state" "$name" "$(label_of "$name")")
             done
-            chosen=$(zenity --list --checklist --title='OpenLP Plugins' --text="$text" --width=640 --height=320 \
+            chosen=$(zenity --list --checklist --title='OpenLP Toolbox' --text="$text" --width=640 --height=320 \
                 --column='' --column='Id' --column='Plugin' --hide-column=2 --print-column=2 --separator=' ' \
                 "${args[@]}" 2>/dev/null) || return 1
             ;;
@@ -381,7 +389,7 @@ choose_plugins() {
                 if contains "$chosen" "$name"; then state=on; fi
                 args+=("$name" "$(label_of "$name")" "$state")
             done
-            answer=$(kdialog --title 'OpenLP Plugins' --separate-output --checklist "$text" "${args[@]}" 2>/dev/null) ||
+            answer=$(kdialog --title 'OpenLP Toolbox' --separate-output --checklist "$text" "${args[@]}" 2>/dev/null) ||
                 return 1
             chosen=$(printf '%s' "$answer" | tr '\n' ' ')
             ;;
@@ -451,7 +459,7 @@ back_up() {
     done
     rmdir "$backup/songsync" "$backup/songs" 2>/dev/null || true   # Only goes when empty
     cat >"$backup/README.txt" <<README || return 1
-Backup made by the OpenLP Plugins installer of $BUILD_DATE, before it changed the plugins.
+Backup made by the OpenLP Toolbox installer of $BUILD_DATE, before it changed the plugins.
 Data folder: $data
 
 To restore: close OpenLP, then copy the songsync and songs folders here over the ones in the data folder.
@@ -514,7 +522,7 @@ apply_choice() {
     if [ -n "${chosen// /}" ]; then wanted="$chosen $UPDATER"; fi
     mkdir -p "$contrib/plugins"
     # Copy everything first, so that a full disk does not leave half a plugin
-    staging=$(mktemp -d "$contrib/.openlp-plugins-new.XXXXXX")
+    staging=$(mktemp -d "$contrib/.openlp-toolbox-new.XXXXXX")
     trap 'rm -rf "${staging:?}"' EXIT
     for name in $wanted; do
         cp -R "$(source_of "$name")" "$staging/$name"
@@ -532,6 +540,10 @@ apply_choice() {
             say "Removed: $(title_of "$name")"
         fi
     done
+    if is_installed "$OLD_UPDATER"; then
+        remove_plugin "$OLD_UPDATER"
+        say 'Removed: Plugin Updates, the old name of Toolbox Updates'
+    fi
     # Downloaded updates, and what they replaced
     if [ -z "$wanted" ]; then rm -rf "${contrib:?}/updates"; fi
 }
@@ -558,12 +570,16 @@ show_next_steps() {
     say 'Start OpenLP to use the plugins. It will tell you when there are updates.'
     if contains "$chosen" songselect; then say '- SongSelect: choose File > Import > CCLI SongSelect.'; fi
     if contains "$chosen" interactiveeditor; then
-        say '- Interactive Song Editor: edit a song, and choose Interactive at the right of the tabs.'
+        say '- Interactive Editor: edit a song or custom slides, and choose Interactive at the top right.'
     fi
     if contains "$chosen" songsync; then
-        say '- SongSync, the first time: set it to Active in Settings > Manage Plugins, then enter the server in'
-        say '  Settings > Configure OpenLP > SongSync.'
+        say '- SongSync, the first time: enter the server in Settings > Configure OpenLP > SongSync.'
     fi
+    if contains "$chosen" serviceautomation; then
+        say '- Service Automation: right-click an item in the service, and choose Start at Time of Day or'
+        say '  When It Ends.'
+    fi
+    if contains "$chosen" tweaks; then say '- Tweaks: choose them in Settings > Configure OpenLP > Tweaks.'; fi
 }
 
 # ---- Main -------------------------------------------------------------------------------------------------------
@@ -606,7 +622,7 @@ main() {
     case $(uname -s) in
         Darwin) os=macos ;;
         Linux) os=linux ;;
-        *) die 'this installer is for macOS and Linux. On Windows, use OpenLP-Plugins-Setup.' ;;
+        *) die 'this installer is for macOS and Linux. On Windows, use OpenLP-Toolbox-Setup.' ;;
     esac
     if $use_flatpak && [ "$os" != linux ]; then die '--flatpak is for Linux.'; fi
     # It would install for root, or leave files the user cannot change

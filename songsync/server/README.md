@@ -45,7 +45,7 @@ $env:SONGSYNC_DB = "$PWD\songsync.sqlite"; $env:SONGSYNC_TOKEN = 'dev-token'; $e
 | `SONGSYNC_ADMIN_PASSWORD` | empty                  | The password of the admin pages at `/admin`, where each computer gets a token of its own. At least 16 characters, and not the same as `SONGSYNC_TOKEN`. Empty: no admin pages. |
 | `SONGSYNC_SHARED_TOKEN_SYNC` | `on`                | `off` stops `SONGSYNC_TOKEN` from syncing, once every computer has a token of its own. |
 | `SONGSYNC_LOCAL_TESTING` | empty                   | `1` allows an empty token (every request accepted) or a short one. Only for a server the internet cannot reach. |
-| `SONGSYNC_OVERVIEW`      | `on`                    | `off` hides the overview pages, `/` (songs) and `/changes` (pushes). With admin pages, they are behind the admin sign-in. |
+| `SONGSYNC_OVERVIEW`      | `on`                    | `off` hides the overview pages, `/` (songs) and `/changes` (what each push changed). With admin pages, they are behind the admin sign-in. |
 | `SONGSYNC_TRUST_PROXY`   | empty                   | `1` counts clients by the address in `X-Forwarded-For`, for the rate limits. Only behind a proxy that is the only way in (as in `compose.prod.yaml`): otherwise clients could fake it. |
 | `SONGSYNC_DB`            | `/data/songsync.sqlite` | The SQLite database file.                                   |
 
@@ -80,7 +80,8 @@ out for up to 15 minutes. Fix its token, and they get in again once the window h
 | GET    | `/api/songs`                | Bearer | List songs, deleted ones included (no XML)                 |
 | GET    | `/api/songs/<uuid>`         | Bearer | One song's last OpenLyrics XML, deleted or not             |
 | GET    | `/`                         | Login  | HTML list of the songs, deleted ones included              |
-| GET    | `/changes`                  | Login  | HTML log of every push, newest first, 50 a page            |
+| GET    | `/changes`                  | Login  | HTML log of the pushes that changed something, newest first, 50 a page; `all=1` for every push |
+| GET    | `/changes/<id>`             | Login  | One push with all of its songs                             |
 | GET    | `/admin`                    | Admin  | Computer tokens: add, list, revoke (with `SONGSYNC_ADMIN_PASSWORD`) |
 | GET    | `/health`                   | none   | Liveness check, protocol, server ID, latest revision and `features` |
 
@@ -91,6 +92,12 @@ Songs are keyed by the UUID the plugin assigns. Each stored change gets the next
 is only stored when its `base_revision` matches the current one, otherwise it is reported as a `conflict`.
 The database gets a random server ID when it is first created. `docker compose down -v` deletes it, and the
 next start gets a new ID, so the plugin knows to send everything again.
+
+The changes page shows what each push did to which songs. An edited song opens to show the words that changed in its
+title, lyrics, verse order and authors. For this the server keeps both versions of every changed song, in the
+`song_history` table, from the first push after this feature was added: earlier pushes only have their totals. The
+history is never deleted, so the database and its backups grow a little with each change.
+
 Data stored by the old v0 server (keyed by OpenLP's local ids) is discarded on first start.
 
 ## Manage
@@ -139,8 +146,8 @@ server's port 8080 is not published, so nothing on the internet can reach it ove
    ```bash
    sudo apt update && sudo apt install -y docker.io docker-compose-v2 git
    sudo usermod -aG docker $USER && newgrp docker
-   git clone --branch main https://github.com/almiraquinojr/openlp-plugins.git
-   cd openlp-plugins/songsync/server
+   git clone --branch main https://github.com/almiraquinojr/openlp-toolbox.git
+   cd openlp-toolbox/songsync/server
    ```
 
 6. **Set the domain and token:**
@@ -259,7 +266,7 @@ They are read from the environment or from `.env`.
 sudo apt install -y python3-venv
 python3 -m venv ~/oci-cli && ~/oci-cli/bin/pip install oci-cli
 OCI_CLI_AUTH=instance_principal ~/oci-cli/bin/oci os ns get    # prints your namespace: the sign-in works
-cd ~/openlp-plugins/songsync/server
+cd ~/openlp-toolbox/songsync/server
 echo 'SONGSYNC_BACKUP_BUCKET=songsync-backups' >> .env
 ./backup.sh                                                     # "saved ..." and "uploaded ..."
 ```
@@ -268,7 +275,7 @@ The new object should be in the bucket. A new policy can take a minute or two to
 at 03:15 (UTC on Oracle's images): `crontab -e`, and add
 
 ```text
-15 3 * * * $HOME/openlp-plugins/songsync/server/backup.sh >> $HOME/songsync-backups/backup.log 2>&1
+15 3 * * * $HOME/openlp-toolbox/songsync/server/backup.sh >> $HOME/songsync-backups/backup.log 2>&1
 ```
 
 Check `~/songsync-backups/backup.log` now and then: it ends with `uploaded ...` after every good night.
@@ -276,7 +283,7 @@ Check `~/songsync-backups/backup.log` now and then: it ends with `uploaded ...` 
 **Restore** (this replaces every song on the server):
 
 ```bash
-cd ~/openlp-plugins/songsync/server
+cd ~/openlp-toolbox/songsync/server
 ./restore.sh ~/songsync-backups/songsync-20261220-031500.sqlite.gz
 ```
 
@@ -292,8 +299,11 @@ object in the console (the bucket's *Objects*, the backup's menu, *Download*), c
 
 ### Update
 
+A server installed before the project was renamed has its folder in `~/openlp-plugins`. Leave it there, and use that name
+in the commands here.
+
 ```bash
-cd openlp-plugins && git pull && cd songsync/server
+cd ~/openlp-toolbox && git pull && cd songsync/server
 docker compose -f compose.prod.yaml up -d --build
 ```
 

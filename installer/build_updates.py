@@ -1,5 +1,5 @@
 """
-Builds what the Plugin Updates plugin gets its updates from: dist/plugins.json, and dist/<name>.zip for each plugin.
+Builds what the Toolbox Updates plugin gets its updates from: dist/plugins.json, and dist/<name>.zip for each plugin.
 
 An output folder other than dist can be given as argument. The environment variable BUILD_DATE is the release's tag.
 """
@@ -15,10 +15,12 @@ from release_info import PLUGIN_FILES, read_version
 REPO = Path(__file__).resolve().parents[1]
 TITLES = {
     'songselect': 'SongSelect in Your Browser',
-    'interactiveeditor': 'Interactive Song Editor',
+    'interactiveeditor': 'Interactive Editor',
     'songsync': 'SongSync',
     'wpsoffice': 'WPS Office',
-    'pluginupdates': 'Plugin Updates',
+    'serviceautomation': 'Service Automation',
+    'tweaks': 'Tweaks',
+    'toolboxupdates': 'Toolbox Updates',
 }
 # The OpenLP versions the plugins are for: from the first one, up to but not including the second
 OPENLP_VERSIONS = '3.1.7', '3.2'

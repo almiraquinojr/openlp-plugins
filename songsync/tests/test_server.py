@@ -42,6 +42,8 @@ def load_server(monkeypatch, db_path, token='', local_testing=True, overview=Non
     Import a fresh copy of server/app.py using the database at ``db_path``. The returned test client's ``server``
     is the imported module.
     """
+    # app.py imports lyricsdiff.py, which is next to it.
+    monkeypatch.syspath_prepend(str(APP_PATH.parent))
     monkeypatch.setenv('SONGSYNC_DB', str(db_path))
     monkeypatch.setenv('SONGSYNC_ADMIN_PASSWORD', admin_password)
     if shared_token_sync is None:
@@ -106,7 +108,7 @@ def test_push_records_instance(monkeypatch, tmp_path):
 
 
 def test_songs_and_changes_are_separate_pages(monkeypatch, tmp_path):
-    """The songs page lists the songs only; the changes page lists the pushes"""
+    """The songs page lists the songs; the changes page lists what each push did to them"""
     client = load_server(monkeypatch, tmp_path / 'songs.sqlite')
     song = {'uuid': str(uuid.uuid4()), 'title': 'Amazing Grace', 'openlyrics': '<song/>', 'base_revision': None}
     client.post('/api/songs/sync', json={'client': 'test', 'instance': 'Church', 'songs': [song]})
@@ -114,8 +116,8 @@ def test_songs_and_changes_are_separate_pages(monkeypatch, tmp_path):
     songs_page = client.get('/').get_data(as_text=True)
     changes_page = client.get('/changes').get_data(as_text=True)
 
-    assert 'Amazing Grace' in songs_page and 'Unchanged' not in songs_page
-    assert 'Amazing Grace' not in changes_page and 'Unchanged' in changes_page
+    assert 'Amazing Grace' in songs_page and 'added 1 song' not in songs_page
+    assert 'Amazing Grace' in changes_page and 'added 1 song' in changes_page
     assert 'href="/changes"' in songs_page and 'href="/"' in changes_page
 
 
@@ -125,8 +127,8 @@ def test_changes_page_goes_back_a_page_at_a_time(monkeypatch, tmp_path):
     for number in range(55):
         client.post('/api/songs/sync', json={'instance': f'Computer {number}', 'songs': []})
 
-    first = client.get('/changes').get_data(as_text=True)
-    older_link = re.search(r'href="(/changes\?before=\d+)"', first).group(1)
+    first = client.get('/changes?all=1').get_data(as_text=True)
+    older_link = re.search(r'href="(/changes\?all=1&amp;before=\d+)"', first).group(1).replace('&amp;', '&')
     second = client.get(older_link).get_data(as_text=True)
 
     assert 'Computer 54<' in first and 'Computer 5<' in first and 'Computer 4<' not in first

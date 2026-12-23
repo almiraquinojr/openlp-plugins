@@ -49,8 +49,6 @@ show%20splash=false
 update%20check=false
 [songs]
 status=1
-[songsync]
-status=1
 [api]
 update%20check=false
 """

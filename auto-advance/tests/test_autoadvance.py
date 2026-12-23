@@ -1,0 +1,453 @@
+# -*- coding: utf-8 -*-
+
+##########################################################################
+# OpenLP - Open Source Lyrics Projection                                 #
+# ---------------------------------------------------------------------- #
+# Copyright (c) 2008 OpenLP Developers                                   #
+# ---------------------------------------------------------------------- #
+# This program is free software: you can redistribute it and/or modify   #
+# it under the terms of the GNU General Public License as published by   #
+# the Free Software Foundation, either version 3 of the License, or      #
+# (at your option) any later version.                                    #
+#                                                                        #
+# This program is distributed in the hope that it will be useful,        #
+# but WITHOUT ANY WARRANTY; without even the implied warranty of         #
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the          #
+# GNU General Public License for more details.                           #
+#                                                                        #
+# You should have received a copy of the GNU General Public License      #
+# along with this program.  If not, see <https://www.gnu.org/licenses/>. #
+##########################################################################
+"""
+Tests for the plugin: what happens when an item ends, choosing it, and keeping it in the service file.
+
+They use OpenLP's own service manager and service items. The live controller is a stand-in.
+"""
+import json
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from PyQt5 import QtCore, QtWidgets
+
+from autoadvance import autoadvanceplugin
+from autoadvance.autoadvanceplugin import AutoAdvancePlugin, is_supported
+from autoadvance.lib.ending import Action, Ending, ensure_ending, get_ending
+from autoadvance.lib.endingdialog import EndingDialog
+from openlp.core.common.actions import ActionList
+from openlp.core.lib import ItemCapabilities
+from openlp.core.lib.plugin import PluginStatus
+from openlp.core.lib.serviceitem import ServiceItem, ServiceItemType
+from openlp.core.ui import HideMode
+from openlp.core.ui.servicemanager import ServiceManager
+
+
+class LiveController(QtCore.QObject):
+    """What the plugin uses of OpenLP's live controller"""
+    slidecontroller_changed = QtCore.pyqtSignal()
+    is_live = True
+    controller_type = 'live'
+
+    def __init__(self):
+        super().__init__()
+        self.service_item = None
+        self.current_hide_mode = None
+        self.row = 0
+        self.media_info = SimpleNamespace(is_playing=False)
+        self.play_slides_loop = MagicMock(**{'isChecked.return_value': False})
+        self.preview_widget = SimpleNamespace(current_slide_number=lambda: self.row,
+                                              slide_count=lambda: len(self.service_item.slides))
+
+    def add_service_manager_item(self, item, row):
+        # OpenLP makes a copy too
+        self.service_item = copy_of(item)
+        self.go_to(max(row, 0))
+
+    def go_to(self, row):
+        self.row = row
+        self.slidecontroller_changed.emit()
+
+    def set_hide_mode(self, hide_mode):
+        self.current_hide_mode = hide_mode
+        self.slidecontroller_changed.emit()
+
+
+class MediaController(QtCore.QObject):
+    """What the plugin uses of OpenLP's media controller"""
+    vlc_live_media_stop = QtCore.pyqtSignal()
+
+    def __init__(self, live):
+        super().__init__()
+        self.live = live
+        self.current_media_players = {'live': None}
+        self.vlc_live_media_stop.connect(self.stop)
+
+    def media_play(self, live):
+        live.media_info.is_playing = True
+        live.set_hide_mode(None)
+
+    def stop(self):
+        self.live.media_info.is_playing = False
+        self.live.set_hide_mode(HideMode.Blank)
+
+
+def copy_of(item):
+    copied = ServiceItem()
+    copied.__dict__.update(item.__dict__)
+    return copied
+
+
+def make_item(title, slides=1, capability=None):
+    item = ServiceItem()
+    item.title = title
+    item.name = 'media' if capability else 'custom'
+    item.service_item_type = ServiceItemType.Command if capability else ServiceItemType.Text
+    item.slides = [{'title': title, 'text': str(number), 'verse': str(number)} for number in range(slides)]
+    item.unique_identifier = title
+    item.add_icon()
+    if capability:
+        item.add_capability(capability)
+    item.is_valid = True
+    return item
+
+
+@pytest.fixture
+def openlp(settings, state, registry, qtbot, monkeypatch):
+    """OpenLP with a service: a video, slides, a welcome image and a presentation, and the plugin."""
+    monkeypatch.setattr(autoadvanceplugin, 'get_version', lambda: {'version': '3.1.7'})
+    # It has the actions of the test before
+    monkeypatch.setattr(ActionList, 'instance', None)
+    monkeypatch.setattr(ActionList, 'shortcut_map', {})
+    main_window = QtWidgets.QMainWindow()
+    qtbot.addWidget(main_window)
+    registry.register('main_window', main_window)
+    registry.register('preview_controller', MagicMock())
+    live = LiveController()
+    registry.register('live_controller', live)
+    media = MediaController(live)
+    registry.register('media_controller', media)
+    for name in ('add_media_suffixes', 'set_modified'):
+        monkeypatch.setattr(ServiceManager, name, MagicMock())
+    monkeypatch.setattr('openlp.core.ui.servicemanager.AppLocation.get_section_data_path', lambda section: None)
+    manager = ServiceManager(main_window)
+    manager.setup_ui(manager)
+    items = [make_item('Video', capability=ItemCapabilities.RequiresMedia), make_item('Slides', 3),
+             make_item('Welcome'), make_item('Talk')]
+    items[3].service_item_type = ServiceItemType.Command
+    monkeypatch.setattr(ServiceItem, '_create_slides', lambda self: None)
+    monkeypatch.setattr(ServiceItem, 'get_frames', lambda self: self.slides)
+    monkeypatch.setattr(ServiceItem, 'get_rendered_frame', lambda self, row, clean=False: str(row))
+    manager.service_items = [{'service_item': item, 'order': number, 'expanded': False, 'selected': False}
+                             for number, item in enumerate(items, start=1)]
+    manager.repaint_service_list(0, -1)
+    plugin = AutoAdvancePlugin()
+    plugin.initialise()
+    yield SimpleNamespace(live=live, media=media, manager=manager, items=items, plugin=plugin, registry=registry)
+    if plugin.advancer:
+        plugin.advancer.stop()
+
+
+def choose(item, action, target=None, seconds=0):
+    ending = ensure_ending(item)
+    ending.action, ending.seconds = action, seconds
+    ending.target = ensure_ending(target).id if target else None
+
+
+def play_to_end(openlp):
+    openlp.manager.set_item(0)
+    openlp.media.media_play(openlp.live)
+    openlp.media.vlc_live_media_stop.emit()
+
+
+def is_live(openlp, item):
+    return openlp.live.service_item.unique_identifier == item.unique_identifier
+
+
+def pass_time(openlp):
+    """Have the time that is running be over"""
+    assert openlp.plugin.advancer.timer.isActive()
+    openlp.plugin.advancer.timer.stop()
+    openlp.plugin.advancer.on_timeout()
+
+
+@pytest.mark.parametrize('version, supported', [
+    ('3.1.7', True), ('3.1.8.dev2', True), ('3.1.6', False), ('3.2.0', False), ('4.0.0', False), (None, False)])
+def test_supported_versions(version, supported):
+    assert is_supported(version) is supported
+
+
+def test_other_versions_disable_the_plugin(openlp, monkeypatch):
+    monkeypatch.setattr(autoadvanceplugin, 'get_version', lambda: {'version': '3.2.0'})
+    openlp.registry.remove('auto_advance_plugin')
+    assert AutoAdvancePlugin().status == PluginStatus.Disabled
+
+
+def test_video_goes_to_chosen_item(openlp, qtbot):
+    choose(openlp.items[0], Action.Item, openlp.items[2])
+    play_to_end(openlp)
+    qtbot.waitUntil(lambda: is_live(openlp, openlp.items[2]), timeout=1000)
+    # OpenLP blanked the screen at the end of the video
+    assert openlp.live.current_hide_mode is None
+
+
+def test_video_goes_to_next_item(openlp, qtbot):
+    choose(openlp.items[0], Action.Next)
+    play_to_end(openlp)
+    qtbot.waitUntil(lambda: is_live(openlp, openlp.items[1]), timeout=1000)
+
+
+def test_next_item_after_moving_it(openlp):
+    choose(openlp.items[0], Action.Next)
+    service = openlp.manager.service_items
+    service.insert(1, service.pop(2))
+    openlp.manager.repaint_service_list(0, -1)
+    play_to_end(openlp)
+    pass_time(openlp)
+    assert is_live(openlp, openlp.items[2])
+
+
+def test_next_item_does_not_depend_on_the_selection(openlp):
+    choose(openlp.items[0], Action.Next, seconds=5)
+    play_to_end(openlp)
+    openlp.manager.repaint_service_list(2, -1)
+    pass_time(openlp)
+    assert is_live(openlp, openlp.items[1])
+
+
+def test_next_item_skips_what_cannot_be_shown(openlp):
+    choose(openlp.items[0], Action.Next)
+    openlp.items[1].is_valid = False
+    play_to_end(openlp)
+    pass_time(openlp)
+    assert is_live(openlp, openlp.items[2])
+
+
+def test_next_video_plays(openlp):
+    second = make_item('Second', capability=ItemCapabilities.RequiresMedia)
+    openlp.manager.service_items.insert(1, {'service_item': second, 'order': 2, 'expanded': False, 'selected': False})
+    openlp.manager.repaint_service_list(0, -1)
+    choose(openlp.items[0], Action.Next)
+    play_to_end(openlp)
+    pass_time(openlp)
+    assert is_live(openlp, second)
+    assert openlp.live.media_info.is_playing
+
+
+def test_video_plays_again(openlp):
+    choose(openlp.items[0], Action.Again)
+    play_to_end(openlp)
+    pass_time(openlp)
+    assert is_live(openlp, openlp.items[0]) and openlp.live.media_info.is_playing
+
+
+@pytest.mark.parametrize('action', [None, Action.Nothing, Action.Blank])
+def test_video_without_a_choice(openlp, action):
+    if action:
+        choose(openlp.items[0], action)
+    play_to_end(openlp)
+    assert not openlp.plugin.advancer.timer.isActive()
+
+
+def test_looping_video_does_not_end(openlp, settings):
+    settings.setValue('media/live loop', True)
+    choose(openlp.items[0], Action.Next)
+    play_to_end(openlp)
+    assert not openlp.plugin.advancer.timer.isActive()
+
+
+def test_stopping_a_video_by_hand(openlp):
+    choose(openlp.items[0], Action.Next)
+    openlp.manager.set_item(0)
+    openlp.media.media_play(openlp.live)
+    openlp.media.stop()
+    assert not openlp.plugin.advancer.timer.isActive()
+
+
+def test_theme_video_is_no_item(openlp):
+    choose(openlp.items[2], Action.Item, openlp.items[1], seconds=5)
+    openlp.manager.set_item(2)
+    openlp.live.play_slides_loop.isChecked.return_value = True
+    openlp.live.slidecontroller_changed.emit()
+    openlp.media.vlc_live_media_stop.emit()
+    assert not openlp.plugin.advancer.timer.isActive()
+
+
+@pytest.mark.parametrize('change', [
+    lambda openlp: openlp.manager.set_item(3),
+    lambda openlp: openlp.media.media_play(openlp.live),
+])
+def test_user_is_faster_than_the_wait(openlp, change):
+    choose(openlp.items[0], Action.Next, seconds=5)
+    play_to_end(openlp)
+    assert openlp.plugin.advancer.timer.isActive()
+    change(openlp)
+    assert not openlp.plugin.advancer.timer.isActive()
+
+
+def test_removed_target(openlp):
+    choose(openlp.items[0], Action.Item, openlp.items[2])
+    del openlp.manager.service_items[2]
+    openlp.manager.repaint_service_list(0, -1)
+    assert 'removed' in openlp.manager.service_manager_list.topLevelItem(0).text(0)
+    play_to_end(openlp)
+    pass_time(openlp)
+    assert is_live(openlp, openlp.items[0])
+
+
+def test_last_item_has_no_next(openlp):
+    del openlp.manager.service_items[1:]
+    openlp.manager.repaint_service_list(0, -1)
+    choose(openlp.items[0], Action.Next)
+    play_to_end(openlp)
+    pass_time(openlp)
+    assert is_live(openlp, openlp.items[0])
+
+
+def test_slides_end_after_the_last_one(openlp):
+    timer = openlp.plugin.advancer.timer
+    choose(openlp.items[1], Action.Next, seconds=7)
+    openlp.manager.set_item(1)
+    openlp.live.go_to(1)
+    assert not timer.isActive()
+    openlp.live.go_to(2)
+    assert timer.isActive() and timer.interval() == 7000
+    openlp.live.go_to(1)
+    assert not timer.isActive()
+    openlp.live.go_to(2)
+    pass_time(openlp)
+    assert is_live(openlp, openlp.items[2])
+
+
+def test_last_slide_again_does_not_start_the_time_over(openlp, qtbot):
+    # OpenLP selects the last slide again and again after "Play Slides to End"
+    choose(openlp.items[2], Action.Theme, seconds=5)
+    openlp.manager.set_item(2)
+    timer = openlp.plugin.advancer.timer
+    qtbot.wait(60)
+    remaining = timer.remainingTime()
+    openlp.live.go_to(0)
+    assert timer.remainingTime() <= remaining
+
+
+def test_blanking_holds_the_slides(openlp):
+    choose(openlp.items[2], Action.Next, seconds=5)
+    openlp.manager.set_item(2)
+    openlp.live.set_hide_mode(HideMode.Blank)
+    assert not openlp.plugin.advancer.timer.isActive()
+    openlp.live.set_hide_mode(None)
+    assert openlp.plugin.advancer.timer.isActive()
+
+
+@pytest.mark.parametrize('action, hide_mode', [(Action.Blank, HideMode.Blank), (Action.Theme, HideMode.Theme)])
+def test_slides_hide(openlp, action, hide_mode):
+    choose(openlp.items[2], action, seconds=5)
+    openlp.manager.set_item(2)
+    pass_time(openlp)
+    assert openlp.live.current_hide_mode == hide_mode
+    assert not openlp.plugin.advancer.timer.isActive()
+
+
+def test_item_that_is_not_in_the_service(openlp):
+    item = make_item('From the library')
+    openlp.live.add_service_manager_item(item, 0)
+    assert not openlp.plugin.advancer.timer.isActive()
+
+
+def test_edited_live_item_with_a_theme(openlp):
+    choose(openlp.items[2], Action.Theme, seconds=5)
+    openlp.items[2].theme = 'my_theme'
+    openlp.manager.set_item(2)
+    edited = make_item('Welcome!')
+    edited.merge(openlp.items[2])
+    openlp.manager.service_items[2]['service_item'] = edited
+    assert edited.unique_identifier != openlp.live.service_item.unique_identifier
+    assert openlp.plugin.advancer.find_live_item() == 2
+
+
+def test_dialog(openlp, qtbot):
+    video, slides, welcome, talk = openlp.items
+    dialog = EndingDialog(None, openlp.items, 0, 5)
+    qtbot.addWidget(dialog)
+    assert dialog.buttons[Action.Nothing].isChecked() and not dialog.seconds_spin_box.isEnabled()
+    assert set(dialog.buttons) == {Action.Nothing, Action.Next, Action.Item, Action.Again}
+    dialog.item_combo_box.setCurrentIndex(1)
+    dialog.item_combo_box.activated.emit(1)
+    assert dialog.buttons[Action.Item].isChecked() and dialog.seconds_spin_box.isEnabled()
+    dialog.seconds_spin_box.setValue(3)
+    dialog.accept()
+    ending = get_ending(video)
+    assert (ending.action, ending.target, ending.seconds) == (Action.Item, get_ending(welcome).id, 3)
+    again = EndingDialog(None, openlp.items, 0, 5)
+    qtbot.addWidget(again)
+    assert again.item_combo_box.currentData() is welcome
+    assert again.buttons[Action.Item].isChecked() and again.seconds_spin_box.value() == 3
+
+
+def test_dialog_for_slides(openlp, qtbot):
+    dialog = EndingDialog(None, openlp.items, 1, 8)
+    qtbot.addWidget(dialog)
+    assert set(dialog.buttons) == {Action.Nothing, Action.Next, Action.Item, Action.Blank, Action.Theme}
+    assert dialog.seconds_spin_box.value() == 8 and dialog.seconds_spin_box.minimum() == 1
+
+
+def test_menu(openlp, monkeypatch):
+    manager, action = openlp.manager, openlp.plugin.service_list.action
+    for position, is_visible in enumerate([True, True, True, False]):
+        manager.repaint_service_list(position, -1)
+        manager.menu.aboutToShow.emit()
+        assert action.isVisible() is is_visible
+
+    def answer(dialog):
+        dialog.buttons[Action.Next].setChecked(True)
+        dialog.accept()
+        return True
+    monkeypatch.setattr(EndingDialog, 'exec', answer)
+    manager.repaint_service_list(0, -1)
+    action.trigger()
+    assert manager.service_manager_list.topLevelItem(0).text(0) == 'Video  \u2192 next'
+    manager.set_modified.assert_called()
+
+
+def test_switching_the_plugin_off_and_on(openlp):
+    choose(openlp.items[0], Action.Next)
+    openlp.plugin.toggle_status(PluginStatus.Inactive)
+    row = openlp.manager.service_manager_list.topLevelItem(0)
+    assert row.text(0) == 'Video'
+    assert '_repaint_service_list' not in vars(openlp.manager)
+    play_to_end(openlp)
+    assert is_live(openlp, openlp.items[0])
+    # Saving still keeps it
+    choose(openlp.items[1], Action.Next)
+    assert openlp.items[1].get_service_repr(False)['header']['auto_advance']['action'] == Action.Next
+    openlp.plugin.toggle_status(PluginStatus.Active)
+    assert 'next' in openlp.manager.service_manager_list.topLevelItem(0).text(0)
+    play_to_end(openlp)
+    assert openlp.plugin.advancer.timer.isActive()
+
+
+def test_service_file(openlp):
+    choose(openlp.items[1], Action.Item, openlp.items[2], seconds=4)
+    loaded = []
+    for item in openlp.items[1:3]:
+        loaded.append(ServiceItem())
+        loaded[-1].set_from_service({'serviceitem': json.loads(json.dumps(item.get_service_repr(True)))}, version=3)
+    assert get_ending(loaded[0]).to_dict() == get_ending(openlp.items[1]).to_dict()
+    assert get_ending(loaded[0]).target == get_ending(loaded[1]).id
+
+
+def test_service_file_without_the_plugin(openlp):
+    data = openlp.items[1].get_service_repr(True)
+    assert 'auto_advance' not in data['header']
+    item = ServiceItem()
+    item.set_from_service({'serviceitem': json.loads(json.dumps(data))}, version=3)
+    assert get_ending(item) is None
+
+
+@pytest.mark.parametrize('data', [None, 'x', [], {}, {'id': 3}])
+def test_useless_data_in_a_service_file(data):
+    assert Ending.from_dict(data) is None
+
+
+def test_wrong_data_in_a_service_file():
+    ending = Ending.from_dict({'id': 'a', 'action': ['x'], 'target': 5, 'seconds': 10 ** 9})
+    assert ending.to_dict() == {'id': 'a', 'action': Action.Nothing, 'target': None, 'seconds': 3600}

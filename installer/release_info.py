@@ -14,6 +14,7 @@ PLUGIN_FILES = [
     'interactive-editor/interactiveeditor/interactiveeditorplugin.py',
     'songsync/songsync/songsyncplugin.py',
     'wps-office/wpsoffice/wpsofficeplugin.py',
+    'auto-advance/autoadvance/autoadvanceplugin.py',
     'tweaks/tweaks/tweaksplugin.py',
     'plugin-updates/pluginupdates/pluginupdatesplugin.py',
 ]

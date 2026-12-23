@@ -1,0 +1,127 @@
+# -*- coding: utf-8 -*-
+
+##########################################################################
+# OpenLP - Open Source Lyrics Projection                                 #
+# ---------------------------------------------------------------------- #
+# Copyright (c) 2008 OpenLP Developers                                   #
+# ---------------------------------------------------------------------- #
+# This program is free software: you can redistribute it and/or modify   #
+# it under the terms of the GNU General Public License as published by   #
+# the Free Software Foundation, either version 3 of the License, or      #
+# (at your option) any later version.                                    #
+#                                                                        #
+# This program is distributed in the hope that it will be useful,        #
+# but WITHOUT ANY WARRANTY; without even the implied warranty of         #
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the          #
+# GNU General Public License for more details.                           #
+#                                                                        #
+# You should have received a copy of the GNU General Public License      #
+# along with this program.  If not, see <https://www.gnu.org/licenses/>. #
+##########################################################################
+"""
+Auto Advance community plugin.
+
+OpenLP 3.1.x loads it from ``<data folder>/contrib/plugins/autoadvance/``, so it works with an official build without
+rebuilding OpenLP. It uses relative imports so the folder can live anywhere the loader finds it.
+
+For each item of the service, the user can choose what happens when it ends, such as showing the next one.
+"""
+import logging
+import re
+
+import qtawesome as qta
+
+from openlp.core.common.i18n import translate
+from openlp.core.common.settings import Settings
+from openlp.core.lib.plugin import Plugin, PluginStatus, StringContent
+from openlp.core.state import State
+from openlp.core.ui.icons import UiIcons
+from openlp.core.ui.style import is_ui_theme_dark
+from openlp.core.version import get_version
+
+from .lib.advancer import Advancer
+from .lib.ending import keep_in_service_files
+from .lib.servicelist import ServiceList
+
+log = logging.getLogger(__name__)
+
+__version__ = '0.1.0'
+
+# The 3.1.x releases this plugin was written for: 3.1.7 and later
+SUPPORTED_SERIES = (3, 1)
+FIRST_SUPPORTED_PATCH = 7
+
+# Settings.value() raises KeyError for unknown keys, and State reads the status while the plugin is constructed
+Settings.extend_default_settings({'auto_advance/status': PluginStatus.Active})
+
+
+def is_supported(version):
+    """
+    Whether the plugin supports an OpenLP version.
+
+    :param version: The version, such as '3.1.7' or '3.1.8.dev2'.
+    """
+    match = re.match(r'(\d+)\.(\d+)\.(\d+)', version or '')
+    if not match:
+        return False
+    major, minor, patch = (int(number) for number in match.groups())
+    return (major, minor) == SUPPORTED_SERIES and patch >= FIRST_SUPPORTED_PATCH
+
+
+class AutoAdvancePlugin(Plugin):
+    """
+    Goes on by itself when an item of the service ends.
+    """
+    def __init__(self):
+        super().__init__('auto_advance', version=__version__)
+        self.weight = -1
+        self.advancer = None
+        self.service_list = None
+        # UiIcons() first, as it sets qtawesome's default colour from the palette
+        UiIcons()
+        self.icon_path = qta.icon('mdi.skip-next-circle-outline', **({'color': 'white'} if is_ui_theme_dark() else {}))
+        self.icon = self.icon_path
+        # The State name must match the Registry key, which RegistryBase derives from the class name
+        # (AutoAdvancePlugin -> 'auto_advance_plugin')
+        State().add_service('auto_advance', self.weight, is_plugin=True)
+        State().update_pre_conditions('auto_advance', self.check_pre_conditions())
+        if self.check_pre_conditions():
+            keep_in_service_files()
+
+    def check_pre_conditions(self):
+        return is_supported(get_version()['version'])
+
+    def initialise(self):
+        super().initialise()
+        if self.advancer is None:
+            advancer = Advancer()
+            advancer.start()
+            self.advancer = advancer
+            self.service_list = ServiceList(self.icon, advancer.on_live_changed)
+            self.service_list.add()
+
+    def finalise(self):
+        """
+        Have OpenLP as it was, when the plugin is set to inactive. When OpenLP closes, only nothing may happen anymore.
+        """
+        super().finalise()
+        if self.advancer is None:
+            return
+        self.advancer.stop()
+        self.advancer = None
+        if not self.is_active():
+            self.service_list.remove()
+
+    @staticmethod
+    def about():
+        return translate('AutoAdvancePlugin', '<strong>Auto Advance</strong><br />Goes on by itself when an item of '
+                         'the service ends, for example to a welcome image after a video. Right-click an item in the '
+                         'service and choose <em>When It Ends</em>.')
+
+    def set_plugin_text_strings(self):
+        """
+        The names OpenLP shows for the plugin.
+        """
+        name = translate('AutoAdvancePlugin', 'Auto Advance')
+        self.text_strings[StringContent.Name] = {'singular': name, 'plural': name}
+        self.text_strings[StringContent.VisibleName] = {'title': name}

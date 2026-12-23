@@ -33,8 +33,8 @@ from unittest.mock import patch
 import pytest
 import requests
 
-from pluginupdates.lib import updates
-from pluginupdates.lib.updates import RELEASES_URL, UpdateError, Updater, is_newer, read_version
+from toolboxupdates.lib import updates
+from toolboxupdates.lib.updates import RELEASES_URL, UpdateError, Updater, is_newer, read_version
 
 
 def plugin_code(version):

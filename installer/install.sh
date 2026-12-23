@@ -11,7 +11,9 @@ set -euo pipefail
 
 readonly PLUGINS='songselect interactiveeditor songsync serviceautomation tweaks'
 # Comes with any choice: it offers updates of the plugins in OpenLP
-readonly UPDATER=pluginupdates
+readonly UPDATER=toolboxupdates
+# What it was called before. With both, updates would be offered twice.
+readonly OLD_UPDATER=pluginupdates
 readonly MAX_BACKUPS=5
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 readonly HERE
@@ -55,7 +57,7 @@ title_of() {
         songsync) echo 'SongSync' ;;
         serviceautomation) echo 'Service Automation' ;;
         tweaks) echo 'Tweaks' ;;
-        "$UPDATER") echo 'Plugin Updates' ;;
+        "$UPDATER") echo 'Toolbox Updates' ;;
     esac
 }
 
@@ -80,7 +82,7 @@ source_of() {
         songsync) echo "$HERE/../songsync/songsync" ;;
         serviceautomation) echo "$HERE/../service-automation/serviceautomation" ;;
         tweaks) echo "$HERE/../tweaks/tweaks" ;;
-        "$UPDATER") echo "$HERE/../plugin-updates/pluginupdates" ;;
+        "$UPDATER") echo "$HERE/../toolbox-updates/toolboxupdates" ;;
     esac
 }
 
@@ -538,6 +540,10 @@ apply_choice() {
             say "Removed: $(title_of "$name")"
         fi
     done
+    if is_installed "$OLD_UPDATER"; then
+        remove_plugin "$OLD_UPDATER"
+        say 'Removed: Plugin Updates, the old name of Toolbox Updates'
+    fi
     # Downloaded updates, and what they replaced
     if [ -z "$wanted" ]; then rm -rf "${contrib:?}/updates"; fi
 }

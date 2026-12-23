@@ -29,7 +29,7 @@ from openlp.core.threading import ThreadWorker, run_thread
 
 from .updates import UpdateError
 
-THREAD_NAME = 'plugin-updates'
+THREAD_NAME = 'toolbox-updates'
 
 
 class CallWorker(ThreadWorker):
@@ -87,8 +87,8 @@ class UpdatesDialog(QtWidgets.QDialog):
         self.updater = updater
         self.plugins = plugins
         self.is_downloading = False
-        self.setObjectName('PluginUpdatesDialog')
-        self.setWindowTitle(translate('PluginUpdatesPlugin', 'Plugin Updates'))
+        self.setObjectName('ToolboxUpdatesDialog')
+        self.setWindowTitle(translate('ToolboxUpdatesPlugin', 'Toolbox Updates'))
         self.setMinimumWidth(480)
         layout = QtWidgets.QVBoxLayout(self)
         self.message_label = QtWidgets.QLabel(self)
@@ -98,9 +98,9 @@ class UpdatesDialog(QtWidgets.QDialog):
         self.plugin_list.setRootIsDecorated(False)
         self.plugin_list.setSelectionMode(QtWidgets.QAbstractItemView.NoSelection)
         self.plugin_list.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.plugin_list.setHeaderLabels([translate('PluginUpdatesPlugin', 'Plugin'),
-                                          translate('PluginUpdatesPlugin', 'Installed'),
-                                          translate('PluginUpdatesPlugin', 'Update')])
+        self.plugin_list.setHeaderLabels([translate('ToolboxUpdatesPlugin', 'Plugin'),
+                                          translate('ToolboxUpdatesPlugin', 'Installed'),
+                                          translate('ToolboxUpdatesPlugin', 'Update')])
         layout.addWidget(self.plugin_list)
         self.progress_bar = QtWidgets.QProgressBar(self)
         self.progress_bar.setRange(0, 0)
@@ -108,11 +108,11 @@ class UpdatesDialog(QtWidgets.QDialog):
         self.progress_bar.hide()
         layout.addWidget(self.progress_bar)
         self.check_on_start_box = QtWidgets.QCheckBox(
-            translate('PluginUpdatesPlugin', 'Look for updates once a day, when OpenLP starts'), self)
+            translate('ToolboxUpdatesPlugin', 'Look for updates once a day, when OpenLP starts'), self)
         self.check_on_start_box.setChecked(check_on_start)
         layout.addWidget(self.check_on_start_box)
         self.button_box = QtWidgets.QDialogButtonBox(self)
-        self.update_button = self.button_box.addButton(translate('PluginUpdatesPlugin', '&Update'),
+        self.update_button = self.button_box.addButton(translate('ToolboxUpdatesPlugin', '&Update'),
                                                        QtWidgets.QDialogButtonBox.AcceptRole)
         self.close_button = self.button_box.addButton('', QtWidgets.QDialogButtonBox.RejectRole)
         self.update_button.clicked.connect(self.on_update_clicked)
@@ -129,14 +129,15 @@ class UpdatesDialog(QtWidgets.QDialog):
         self.plugin_list.clear()
         for plugin in self.plugins:
             if plugin.is_ready:
-                update = translate('PluginUpdatesPlugin', '{version}, when OpenLP closes').format(version=plugin.latest)
+                update = translate('ToolboxUpdatesPlugin', '{version}, when OpenLP closes').format(
+                    version=plugin.latest)
             elif plugin.has_update:
                 update = plugin.latest
             elif not plugin.is_supported:
-                update = translate('PluginUpdatesPlugin', '{version} needs another OpenLP').format(
+                update = translate('ToolboxUpdatesPlugin', '{version} needs another OpenLP').format(
                     version=plugin.latest)
             else:
-                update = translate('PluginUpdatesPlugin', 'Up to date')
+                update = translate('ToolboxUpdatesPlugin', 'Up to date')
             self.plugin_list.addTopLevelItem(QtWidgets.QTreeWidgetItem([plugin.title, plugin.installed, update]))
         for column in range(self.plugin_list.columnCount()):
             self.plugin_list.resizeColumnToContents(column)
@@ -144,18 +145,18 @@ class UpdatesDialog(QtWidgets.QDialog):
         if failure:
             message = failure
         elif has_updates:
-            message = translate('PluginUpdatesPlugin', 'There are updates for your plugins. If you update, they are '
+            message = translate('ToolboxUpdatesPlugin', 'There are updates for your plugins. If you update, they are '
                                 'downloaded now and installed when you close OpenLP.')
         elif any(plugin.is_ready for plugin in self.plugins):
-            message = translate('PluginUpdatesPlugin', 'The updates are ready. They are installed when you close '
+            message = translate('ToolboxUpdatesPlugin', 'The updates are ready. They are installed when you close '
                                 'OpenLP.')
         else:
-            message = translate('PluginUpdatesPlugin', 'Your plugins are up to date.')
+            message = translate('ToolboxUpdatesPlugin', 'Your plugins are up to date.')
         self.message_label.setText(message)
         self.update_button.setVisible(has_updates)
         self.update_button.setDefault(has_updates)
-        self.close_button.setText(translate('PluginUpdatesPlugin', '&Later') if has_updates else
-                                  translate('PluginUpdatesPlugin', '&Close'))
+        self.close_button.setText(translate('ToolboxUpdatesPlugin', '&Later') if has_updates else
+                                  translate('ToolboxUpdatesPlugin', '&Close'))
 
     def on_update_clicked(self):
         """
@@ -168,7 +169,7 @@ class UpdatesDialog(QtWidgets.QDialog):
                 self.updater.download(plugin)
                 plugin.is_ready = True
         self._set_downloading(True)
-        self.message_label.setText(translate('PluginUpdatesPlugin', 'Downloading the updates...'))
+        self.message_label.setText(translate('ToolboxUpdatesPlugin', 'Downloading the updates...'))
         run_call(download, self.on_downloaded, self.on_failed)
 
     @QtCore.pyqtSlot(object)

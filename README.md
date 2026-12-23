@@ -11,7 +11,7 @@ in OpenLP is modified or rebuilt. This project was called *OpenLP Plugins* befor
 | [WPS Office](wps-office/README.md) | Shows presentations with WPS Office, on computers without PowerPoint. Windows only. |
 | [Service Automation](service-automation/README.md) | Starts items of the service by itself: at a time of the day, or when another one ends, such as a welcome image after a video. With a countdown. |
 | [Tweaks](tweaks/README.md) | Small corrections of OpenLP, to choose from: no black screen when a theme's background video loops, or between songs with the same one, and that video comes back after a hidden screen. |
-| [Plugin Updates](plugin-updates/README.md) | Offers updates of these plugins when OpenLP starts. Comes with any of them. |
+| [Toolbox Updates](toolbox-updates/README.md) | Offers updates of these plugins when OpenLP starts. Comes with any of them. |
 
 ## Install
 
@@ -21,7 +21,7 @@ OpenLP **3.1.7 or a later 3.1.x** is needed, with the Songs plugin enabled (for 
 and tick the plugins you want. It needs no administrator rights. Windows may show *Windows protected your PC*, because the installer
 is not code-signed: choose *More info* > *Run anyway*.
 
-OpenLP then [offers updates](plugin-updates/README.md) of the plugins by itself. Run the installer again to change your choice: the installed plugins are ticked, and
+OpenLP then [offers updates](toolbox-updates/README.md) of the plugins by itself. Run the installer again to change your choice: the installed plugins are ticked, and
 unticking one removes it. A plugin that is already newer than the one in the installer is kept. Songs and settings are always kept. If you used the separate SongSync or Interactive Song Editor
 installers before, this one takes over from them.
 
@@ -53,7 +53,7 @@ The backups are in `~/Library/Application Support/openlp/songsync-backups/` on m
 
 **By hand:** close OpenLP and copy the plugin's folder (`songselect/songselect`,
 `interactive-editor/interactiveeditor`, `songsync/songsync`, `wps-office/wpsoffice`, `service-automation/serviceautomation`, `tweaks/tweaks` or
-`plugin-updates/pluginupdates`) into OpenLP's community plugins folder:
+`toolbox-updates/toolboxupdates`) into OpenLP's community plugins folder:
 
 | OS      | Folder                                                       |
 |---------|--------------------------------------------------------------|
@@ -80,7 +80,7 @@ Each plugin has its own tests, run from its folder:
 
 ```powershell
 $env:QT_QPA_PLATFORM='offscreen'
-foreach ($plugin in 'songselect', 'interactive-editor', 'songsync', 'wps-office', 'service-automation', 'tweaks', 'plugin-updates') { Push-Location $plugin; ..\.venv\Scripts\python -m pytest; Pop-Location }
+foreach ($plugin in 'songselect', 'interactive-editor', 'songsync', 'wps-office', 'service-automation', 'tweaks', 'toolbox-updates') { Push-Location $plugin; ..\.venv\Scripts\python -m pytest; Pop-Location }
 $env:QT_QPA_PLATFORM=$null
 .venv\Scripts\flake8
 ```
@@ -95,7 +95,7 @@ With OpenLP closed:
   installed OpenLP on Windows, with a video of 3 to 4 seconds.
 - `.venv\Scripts\python tweaks\tests\openlp_session.py <video> <OpenLP.exe>` plays a short video in an installed OpenLP on
   Windows, as a theme's background and from the Media library, and looks at the screen for black in between.
-- `.venv\Scripts\python plugin-updates\tests\openlp_session.py` delivers an update to OpenLP from a server on this computer.
+- `.venv\Scripts\python toolbox-updates\tests\openlp_session.py` delivers an update to OpenLP from a server on this computer.
   With the path of an installed `OpenLP.exe`, it uses that one.
 - `pwsh installer\installer-test.ps1` checks the Windows installer in a temporary folder.
 - `bash installer/install-test.sh` does so for the macOS and Linux installer. It needs one of those, or WSL.
@@ -120,7 +120,7 @@ Changes are collected on the `develop` branch and released together:
    ```
 
 When a version was raised, GitHub then tests the plugins, tests and builds the installers
-(`.github/workflows/installer.yml`) and publishes them, and Plugin Updates offers the new versions. `main` only takes pull
+(`.github/workflows/installer.yml`) and publishes them, and Toolbox Updates offers the new versions. `main` only takes pull
 requests from `develop`, also for urgent corrections.
 
 The installers have no version, only the date they were built. It is also the release's tag: `2026.12.23`, and

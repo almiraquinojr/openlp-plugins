@@ -19,9 +19,9 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>. #
 ##########################################################################
 """
-Plugin Updates community plugin.
+Toolbox Updates community plugin.
 
-OpenLP 3.1.x loads it from ``<data folder>/contrib/plugins/pluginupdates/``, so it works with an official build without
+OpenLP 3.1.x loads it from ``<data folder>/contrib/plugins/toolboxupdates/``, so it works with an official build without
 rebuilding OpenLP. It uses relative imports so the folder can live anywhere the loader finds it.
 
 It looks for updates of the plugins from its own repository once a day, as OpenLP does for its web remote, and asks
@@ -59,9 +59,9 @@ THREAD_DELAY = 50
 
 # Settings.value() raises KeyError for unknown keys, and State reads the status while the plugin is constructed
 Settings.extend_default_settings({
-    'plugin_updates/status': PluginStatus.Active,
-    'plugin_updates/check on start': True,
-    'plugin_updates/last check': '',
+    'toolbox_updates/status': PluginStatus.Active,
+    'toolbox_updates/check on start': True,
+    'toolbox_updates/last check': '',
 })
 
 
@@ -84,8 +84,8 @@ class UpdateChecker(QtCore.QObject):
         """
         Look for updates, unless that was done today or is turned off.
         """
-        if self.settings.value('plugin_updates/check on start') and \
-                self.settings.value('plugin_updates/last check') != date.today().isoformat():
+        if self.settings.value('toolbox_updates/check on start') and \
+                self.settings.value('toolbox_updates/last check') != date.today().isoformat():
             self.check(is_asked=False)
 
     def check(self, is_asked=True):
@@ -105,7 +105,7 @@ class UpdateChecker(QtCore.QObject):
     @QtCore.pyqtSlot(object)
     def on_checked(self, plugins):
         self.plugin.check_action.setEnabled(True)
-        self.settings.setValue('plugin_updates/last check', date.today().isoformat())
+        self.settings.setValue('toolbox_updates/last check', date.today().isoformat())
         if self.is_asked or any(plugin.has_update for plugin in plugins):
             self.show_dialog(plugins)
 
@@ -113,7 +113,7 @@ class UpdateChecker(QtCore.QObject):
     def on_failed(self, text):
         self.plugin.check_action.setEnabled(True)
         if self.is_asked:
-            QtWidgets.QMessageBox.warning(self.plugin.main_window, translate('PluginUpdatesPlugin', 'Plugin Updates'),
+            QtWidgets.QMessageBox.warning(self.plugin.main_window, translate('ToolboxUpdatesPlugin', 'Toolbox Updates'),
                                           text)
 
     def show_dialog(self, plugins):
@@ -127,18 +127,18 @@ class UpdateChecker(QtCore.QObject):
             QtCore.QTimer.singleShot(START_DELAY, lambda: self.show_dialog(plugins))
             return
         dialog = UpdatesDialog(self.plugin.main_window, self.updater, plugins,
-                               self.settings.value('plugin_updates/check on start'))
+                               self.settings.value('toolbox_updates/check on start'))
         dialog.exec()
-        self.settings.setValue('plugin_updates/check on start', dialog.check_on_start_box.isChecked())
+        self.settings.setValue('toolbox_updates/check on start', dialog.check_on_start_box.isChecked())
         dialog.deleteLater()
 
 
-class PluginUpdatesPlugin(Plugin):
+class ToolboxUpdatesPlugin(Plugin):
     """
     Offers updates of the plugins.
     """
     def __init__(self):
-        super().__init__('plugin_updates', version=__version__)
+        super().__init__('toolbox_updates', version=__version__)
         self.weight = -1
         self.checker = None
         # UiIcons() first, as it sets qtawesome's default colour from the palette
@@ -146,22 +146,22 @@ class PluginUpdatesPlugin(Plugin):
         self.icon_path = qta.icon('mdi.update', **({'color': 'white'} if is_ui_theme_dark() else {}))
         self.icon = self.icon_path
         # The State name must match the Registry key, which RegistryBase derives from the class name
-        # (PluginUpdatesPlugin -> 'plugin_updates_plugin')
-        State().add_service('plugin_updates', self.weight, is_plugin=True)
-        State().update_pre_conditions('plugin_updates', self.check_pre_conditions())
+        # (ToolboxUpdatesPlugin -> 'toolbox_updates_plugin')
+        State().add_service('toolbox_updates', self.weight, is_plugin=True)
+        State().update_pre_conditions('toolbox_updates', self.check_pre_conditions())
 
     def check_pre_conditions(self):
         return True
 
     def add_tools_menu_item(self, tools_menu):
         """
-        Add "Check for Plugin Updates" to the Tools menu.
+        Add "Check for Toolbox Updates" to the Tools menu.
 
         :param tools_menu: The Tools menu.
         """
         self.check_action = create_action(
-            tools_menu, 'pluginUpdatesAction', text=translate('PluginUpdatesPlugin', 'Check for &Plugin Updates...'),
-            icon=self.icon, statustip=translate('PluginUpdatesPlugin', 'Look for new versions of the plugins.'),
+            tools_menu, 'toolboxUpdatesAction', text=translate('ToolboxUpdatesPlugin', 'Check for &Toolbox Updates...'),
+            icon=self.icon, statustip=translate('ToolboxUpdatesPlugin', 'Look for new versions of the plugins.'),
             visible=False, triggers=self.on_check)
         tools_menu.addAction(self.check_action)
 
@@ -189,13 +189,13 @@ class PluginUpdatesPlugin(Plugin):
 
     @staticmethod
     def about():
-        return translate('PluginUpdatesPlugin', '<strong>Plugin Updates</strong><br />Looks for new versions of the '
+        return translate('ToolboxUpdatesPlugin', '<strong>Toolbox Updates</strong><br />Looks for new versions of the '
                          'community plugins once a day, and installs them when you agree.')
 
     def set_plugin_text_strings(self):
         """
         The names OpenLP shows for the plugin.
         """
-        name = translate('PluginUpdatesPlugin', 'Plugin Updates')
+        name = translate('ToolboxUpdatesPlugin', 'Toolbox Updates')
         self.text_strings[StringContent.Name] = {'singular': name, 'plural': name}
         self.text_strings[StringContent.VisibleName] = {'title': name}

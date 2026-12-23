@@ -27,11 +27,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 from PyQt5 import QtCore, QtWidgets
 
-from pluginupdates import pluginupdatesplugin
-from pluginupdates.lib import updatesdialog
-from pluginupdates.lib.updates import PluginInfo, UpdateError
-from pluginupdates.lib.updatesdialog import UpdatesDialog
-from pluginupdates.pluginupdatesplugin import PluginUpdatesPlugin, UpdateChecker
+from toolboxupdates import toolboxupdatesplugin
+from toolboxupdates.lib import updatesdialog
+from toolboxupdates.lib.updates import PluginInfo, UpdateError
+from toolboxupdates.lib.updatesdialog import UpdatesDialog
+from toolboxupdates.toolboxupdatesplugin import ToolboxUpdatesPlugin, UpdateChecker
 
 
 def info(latest='0.4.1', **changes):
@@ -58,7 +58,7 @@ def make_dialog(settings, qtbot):
 @pytest.fixture
 def checker(settings):
     plugin = MagicMock(settings=settings, main_window=None)
-    with patch.object(pluginupdatesplugin.AppLocation, 'get_data_path'):
+    with patch.object(toolboxupdatesplugin.AppLocation, 'get_data_path'):
         checker = UpdateChecker(plugin)
     checker.updater = MagicMock()
     checker.show_dialog = MagicMock()
@@ -107,14 +107,14 @@ def test_check_once_a_day(checker, settings, qtbot):
     checker.updater.check.return_value = [info()]
     checker.check_on_start()
     qtbot.waitUntil(lambda: checker.show_dialog.called)
-    assert settings.value('plugin_updates/last check') == date.today().isoformat()
+    assert settings.value('toolbox_updates/last check') == date.today().isoformat()
     qtbot.waitUntil(lambda: not updatesdialog.is_busy())
     checker.check_on_start()
     assert not updatesdialog.is_busy()
 
 
 def test_check_turned_off(checker, settings):
-    settings.setValue('plugin_updates/check on start', False)
+    settings.setValue('toolbox_updates/check on start', False)
     checker.check_on_start()
     assert not updatesdialog.is_busy()
 
@@ -150,7 +150,7 @@ def test_update_after_check(checker, qtbot):
     timer = QtCore.QTimer()
     timer.timeout.connect(click)
     timer.start(50)
-    with patch.object(pluginupdatesplugin, 'UpdatesDialog', WatchedDialog):
+    with patch.object(toolboxupdatesplugin, 'UpdatesDialog', WatchedDialog):
         checker.check(is_asked=False)
         qtbot.waitUntil(lambda: len(seen) == 2)
     timer.stop()
@@ -165,17 +165,17 @@ def test_offline(checker, settings, qtbot, is_asked):
         checker.check(is_asked)
         qtbot.waitUntil(lambda: not updatesdialog.is_busy())
     assert warning.called is is_asked
-    assert settings.value('plugin_updates/last check') == ''
+    assert settings.value('toolbox_updates/last check') == ''
 
 
 def test_plugin(settings, state, registry, qtbot):
     registry.register('main_window', None)
     menu = QtWidgets.QMenu()
     qtbot.addWidget(menu)
-    plugin = PluginUpdatesPlugin()
+    plugin = ToolboxUpdatesPlugin()
     plugin.add_tools_menu_item(menu)
-    assert plugin.name == 'plugin_updates' and not plugin.check_action.isVisible()
-    with patch.object(pluginupdatesplugin.atexit, 'register') as register:
+    assert plugin.name == 'toolbox_updates' and not plugin.check_action.isVisible()
+    with patch.object(toolboxupdatesplugin.atexit, 'register') as register:
         plugin.initialise()
         plugin.finalise()
         plugin.initialise()

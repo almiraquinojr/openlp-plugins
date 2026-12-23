@@ -1,8 +1,11 @@
-# Plugin Updates – community plugin for OpenLP 3.1.x
+# Toolbox Updates – community plugin for OpenLP 3.1.x
 
 Keeps the plugins from this repository up to date, itself included. The installers add it to any choice of plugins.
 
-![The Plugin Updates window](docs/updates.png)
+It was called *Plugin Updates* before. The installers remove that one. If you install by hand, delete the old
+`pluginupdates` folder from OpenLP's community plugins folder, or updates are offered twice.
+
+![The Toolbox Updates window](docs/updates.png)
 
 ## Install
 
@@ -15,7 +18,7 @@ Once a day, when OpenLP starts, it looks for new versions of the installed plugi
 - **Update** downloads them. They are installed when you close OpenLP, and in use the next time it starts.
 - **Later** changes nothing. You are asked again the next day.
 
-*Tools > Check for Plugin Updates...* does so at any time. To stop the daily check, untick it in that window. To stop the
+*Tools > Check for Toolbox Updates...* does so at any time. To stop the daily check, untick it in that window. To stop the
 plugin altogether, set it to *Inactive* in *Settings > Manage Plugins*.
 
 It only updates plugins that are installed, and only to versions made for your OpenLP. To add a plugin, use the installer.

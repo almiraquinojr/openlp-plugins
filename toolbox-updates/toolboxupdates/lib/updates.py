@@ -265,7 +265,7 @@ class Updater:
             with closing(sqlite3.connect(database)) as source, closing(sqlite3.connect(copy)) as destination:
                 source.backup(destination)
         (target / 'README.txt').write_text(
-            'Backup made by Plugin Updates, before it updated the plugins.\n'
+            'Backup made by Toolbox Updates, before it updated the plugins.\n'
             f'Data folder: {self.data_folder}\n\n'
             'To restore: close OpenLP, then copy the songsync and songs folders here over the ones in the data '
             'folder.\n', encoding='utf-8')

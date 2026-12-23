@@ -9,7 +9,7 @@ rebuilt.
 | [Interactive Editor](interactive-editor/README.md) | Adds a mode to the editors of songs and custom slides with all text at once, next to the slides it makes. |
 | [SongSync](songsync/README.md) | Keeps the song libraries of several computers in step, through a [server](songsync/server/README.md). |
 | [WPS Office](wps-office/README.md) | Shows presentations with WPS Office, on computers without PowerPoint. Windows only. |
-| [Auto Advance](auto-advance/README.md) | Goes on by itself when an item of the service ends, for example from a video to a welcome image. |
+| [Service Automation](service-automation/README.md) | Starts items of the service by itself: at a time of the day, or when another one ends, such as a welcome image after a video. |
 | [Tweaks](tweaks/README.md) | Small corrections of OpenLP, to choose from: no black screen when a theme's background video loops, or between songs with the same one. |
 | [Plugin Updates](plugin-updates/README.md) | Offers updates of these plugins when OpenLP starts. Comes with any of them. |
 
@@ -30,7 +30,7 @@ Before changing anything, the installer backs up the song databases to
 *Settings > Advanced*, but not that of a portable OpenLP: give that with `/DATADIR="<folder>"`. To restore a backup,
 close OpenLP and copy its `songsync` and `songs` folders back over the ones in the data folder.
 
-For unattended installs, add `/VERYSILENT /COMPONENTS="songselect,interactiveeditor,songsync,wpsoffice,autoadvance,tweaks"` with the plugins to
+For unattended installs, add `/VERYSILENT /COMPONENTS="songselect,interactiveeditor,songsync,wpsoffice,serviceautomation,tweaks"` with the plugins to
 have; without `/COMPONENTS` the plugins already installed are updated.
 
 **macOS and Linux:** close OpenLP, and run this in a terminal. It downloads the installer to the folder the terminal is
@@ -45,14 +45,14 @@ bash OpenLP-Plugins/install.sh
 
 It asks which plugins you want, and does the same as the Windows installer: run it again to change your choice. Do not use `sudo`. `install.sh --uninstall` removes the plugins, `--show` shows the folders it
 uses, and `--help` lists the other options, such as `--data-dir` for a portable OpenLP. For unattended installs, use
-`--unattended`, or `--plugins songselect,interactiveeditor,songsync,autoadvance,tweaks` with the plugins to have.
+`--unattended`, or `--plugins songselect,interactiveeditor,songsync,serviceautomation,tweaks` with the plugins to have.
 
 The backups are in `~/Library/Application Support/openlp/songsync-backups/` on macOS and
 `~/.local/share/openlp/songsync-backups/` on Linux. OpenLP's Flatpak is found when it is the only OpenLP; otherwise add
 `--flatpak`. The OpenLP that Debian or Ubuntu comes with can be older than the 3.1.7 the plugins need.
 
 **By hand:** close OpenLP and copy the plugin's folder (`songselect/songselect`,
-`interactive-editor/interactiveeditor`, `songsync/songsync`, `wps-office/wpsoffice`, `auto-advance/autoadvance`, `tweaks/tweaks` or
+`interactive-editor/interactiveeditor`, `songsync/songsync`, `wps-office/wpsoffice`, `service-automation/serviceautomation`, `tweaks/tweaks` or
 `plugin-updates/pluginupdates`) into OpenLP's community plugins folder:
 
 | OS      | Folder                                                       |
@@ -80,7 +80,7 @@ Each plugin has its own tests, run from its folder:
 
 ```powershell
 $env:QT_QPA_PLATFORM='offscreen'
-foreach ($plugin in 'songselect', 'interactive-editor', 'songsync', 'wps-office', 'auto-advance', 'tweaks', 'plugin-updates') { Push-Location $plugin; ..\.venv\Scripts\python -m pytest; Pop-Location }
+foreach ($plugin in 'songselect', 'interactive-editor', 'songsync', 'wps-office', 'service-automation', 'tweaks', 'plugin-updates') { Push-Location $plugin; ..\.venv\Scripts\python -m pytest; Pop-Location }
 $env:QT_QPA_PLATFORM=$null
 .venv\Scripts\flake8
 ```
@@ -91,7 +91,7 @@ With OpenLP closed:
   imports a song. `interactive-editor\tests\openlp_session.py` does the same for editing one, and custom slides.
 - `.venv\Scripts\python wps-office\tests\openlp_session.py <presentation>` does so for showing a presentation with WPS
   Office, which must be installed and closed. The show is on the screen for some seconds.
-- `.venv\Scripts\python auto-advance\tests\openlp_session.py <video> <OpenLP.exe>` plays a service that goes on by itself in an
+- `.venv\Scripts\python service-automation\tests\openlp_session.py <video> <OpenLP.exe>` plays a service that goes on by itself in an
   installed OpenLP on Windows, with a video of 3 to 4 seconds.
 - `.venv\Scripts\python tweaks\tests\openlp_session.py <video> <OpenLP.exe>` plays a short video in an installed OpenLP on
   Windows, as a theme's background and from the Media library, and looks at the screen for black in between.

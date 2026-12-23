@@ -19,7 +19,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>. #
 ##########################################################################
 """
-The entry in the menu of the service items, and showing what was chosen in the list.
+The entries in the menu of the service items, and showing what was chosen in the list.
 """
 import html
 
@@ -27,46 +27,57 @@ from openlp.core.common.i18n import translate
 from openlp.core.common.mixins import RegistryProperties
 from openlp.core.lib.ui import create_widget_action
 
-from .ending import Action, actions_for, get_ending
+from .ending import Action, actions_for, get_ending, get_start
 from .endingdialog import EndingDialog
+from .schedule import show_time
+from .startdialog import StartDialog
 
 
 class ServiceList(RegistryProperties):
     """
     Adds to OpenLP's service manager.
     """
-    def __init__(self, icon, on_changed):
+    def __init__(self, icon, start_icon, on_changed):
         """
-        :param icon: The icon for the menu.
-        :param on_changed: Called when the user chose something.
+        :param icon: The menu's icon for the end.
+        :param start_icon: The menu's icon for the start.
+        :param on_changed: Called when the user chose what happens at the end.
         """
         self.icon = icon
+        self.start_icon = start_icon
         self.on_changed = on_changed
         self.action = None
+        self.start_action = None
 
     def add(self):
         manager = self.service_manager
-        self.action = create_widget_action(manager.menu, text=translate('AutoAdvancePlugin', '&When It Ends...'),
+        self.action = create_widget_action(manager.menu, text=translate('ServiceAutomationPlugin', '&When It Ends...'),
                                            icon=self.icon, triggers=self.on_choose)
-        # create_widget_action() puts it at the end
-        manager.menu.removeAction(self.action)
-        manager.menu.insertAction(manager.auto_play_slides_menu.menuAction(), self.action)
+        # Not only "Start", as OpenLP has a "Start Time": where in a video to start
+        self.start_action = create_widget_action(
+            manager.menu, text=translate('ServiceAutomationPlugin', 'Start at Time of &Day...'), icon=self.start_icon,
+            triggers=self.on_choose_start)
+        for action in (self.start_action, self.action):
+            # create_widget_action() puts it at the end
+            manager.menu.removeAction(action)
+            manager.menu.insertAction(manager.auto_play_slides_menu.menuAction(), action)
         manager.menu.aboutToShow.connect(self.on_menu)
         original_repaint = manager._repaint_service_list
 
         def repaint():
             result = original_repaint()
-            self.show_endings()
+            self.show_choices()
             return result
         manager._repaint_service_list = repaint
-        self.show_endings()
+        self.show_choices()
 
     def remove(self):
         manager = self.service_manager
         manager.menu.aboutToShow.disconnect(self.on_menu)
-        manager.menu.removeAction(self.action)
-        self.action.deleteLater()
-        self.action = None
+        for action in (self.start_action, self.action):
+            manager.menu.removeAction(action)
+            action.deleteLater()
+        self.action = self.start_action = None
         # Uncovers the class's own method
         del manager._repaint_service_list
         manager.repaint_service_list(manager.find_service_item()[0], -1)
@@ -88,6 +99,17 @@ class ServiceList(RegistryProperties):
             self.on_changed()
         dialog.deleteLater()
 
+    def on_choose_start(self, checked=False):
+        manager = self.service_manager
+        position = manager.find_service_item()[0]
+        if position == -1:
+            return
+        dialog = StartDialog(self.main_window, manager.service_items[position]['service_item'])
+        if dialog.exec():
+            manager.repaint_service_list(position, -1)
+            manager.set_modified()
+        dialog.deleteLater()
+
     def describe(self, item, items):
         """
         :return: A few words on what happens when an item ends, or None.
@@ -99,27 +121,34 @@ class ServiceList(RegistryProperties):
             for number, target in enumerate(items, start=1):
                 if get_ending(target) and get_ending(target).id == ending.target:
                     return f'{number}. {target.get_display_title()}'
-            return translate('AutoAdvancePlugin', 'an item that was removed')
+            return translate('ServiceAutomationPlugin', 'an item that was removed')
         return {
-            Action.Next: translate('AutoAdvancePlugin', 'next'),
-            Action.Again: translate('AutoAdvancePlugin', 'again'),
-            Action.Blank: translate('AutoAdvancePlugin', 'blank'),
-            Action.Theme: translate('AutoAdvancePlugin', 'theme'),
+            Action.Next: translate('ServiceAutomationPlugin', 'next'),
+            Action.Again: translate('ServiceAutomationPlugin', 'again'),
+            Action.Blank: translate('ServiceAutomationPlugin', 'blank'),
+            Action.Theme: translate('ServiceAutomationPlugin', 'theme'),
         }.get(ending.action)
 
-    def show_endings(self):
+    def show_choices(self):
         """
-        Show what happens next behind the title of each item.
+        Show when an item starts before its title, and what happens next behind it.
         """
         manager = self.service_manager
         items = [entry['service_item'] for entry in manager.service_items]
         tree = manager.service_manager_list
         for position, item in enumerate(items[:tree.topLevelItemCount()]):
-            text = self.describe(item, items)
-            if text is None:
-                continue
             row = tree.topLevelItem(position)
-            row.setText(0, f'{item.get_display_title()}  \u2192 {text}')
-            tip = '<strong>{label}</strong> {text}'.format(
-                label=translate('AutoAdvancePlugin', 'When it ends:'), text=html.escape(text))
-            row.setToolTip(0, '<br>'.join(part for part in (row.toolTip(0), tip) if part))
+            tips = [row.toolTip(0)] if row.toolTip(0) else []
+            text = item.get_display_title()
+            start, end = get_start(item), self.describe(item, items)
+            if start is not None:
+                text = f'{show_time(start)}  {text}'
+                tips.append('<strong>{label}</strong> {time}'.format(
+                    label=translate('ServiceAutomationPlugin', 'Starts at:'), time=html.escape(show_time(start))))
+            if end is not None:
+                text = f'{text}  \u2192 {end}'
+                tips.append('<strong>{label}</strong> {text}'.format(
+                    label=translate('ServiceAutomationPlugin', 'When it ends:'), text=html.escape(end)))
+            if start is not None or end is not None:
+                row.setText(0, text)
+                row.setToolTip(0, '<br>'.join(tips))

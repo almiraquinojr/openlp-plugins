@@ -40,7 +40,7 @@ $sources = [ordered]@{
     interactiveeditor = "$repo\interactive-editor\interactiveeditor"
     songsync          = "$repo\songsync\songsync"
     wpsoffice         = "$repo\wps-office\wpsoffice"
-    autoadvance       = "$repo\auto-advance\autoadvance"
+    serviceautomation = "$repo\service-automation\serviceautomation"
     tweaks            = "$repo\tweaks\tweaks"
     pluginupdates     = "$repo\plugin-updates\pluginupdates"
 }
@@ -129,7 +129,7 @@ try {
 
     Write-Host 'First install, no OpenLP data yet'
     Invoke-Setup @($data)
-    Check (Test-Installed @('songselect', 'interactiveeditor', 'songsync', 'wpsoffice', 'autoadvance', 'tweaks')) 'all plugins are installed'
+    Check (Test-Installed @('songselect', 'interactiveeditor', 'songsync', 'wpsoffice', 'serviceautomation', 'tweaks')) 'all plugins are installed'
     Check ((Get-Backups).Count -eq 0) 'nothing to back up, no backup made'
     Check (Test-Path "$contrib\uninstall\unins000.exe") 'the uninstaller is outside the plugins folder'
 
@@ -146,19 +146,19 @@ try {
     foreach ($version in '0.0.99', $bundled, 'nonsense') {
         Set-PluginVersion $version
         Invoke-Setup @($data)
-        Check (Test-Installed @('songselect', 'interactiveeditor', 'songsync', 'wpsoffice', 'autoadvance', 'tweaks')) "$version is replaced"
+        Check (Test-Installed @('songselect', 'interactiveeditor', 'songsync', 'wpsoffice', 'serviceautomation', 'tweaks')) "$version is replaced"
     }
     Set-PluginVersion '99.0.0'
-    Invoke-Setup @($data, '/COMPONENTS="songselect,interactiveeditor,wpsoffice,autoadvance,tweaks"')
-    Check (Test-Installed @('songselect', 'interactiveeditor', 'wpsoffice', 'autoadvance', 'tweaks')) 'a newer one can still be removed'
-    Invoke-Setup @($data, '/COMPONENTS="songselect,interactiveeditor,songsync,wpsoffice,autoadvance,tweaks"')
+    Invoke-Setup @($data, '/COMPONENTS="songselect,interactiveeditor,wpsoffice,serviceautomation,tweaks"')
+    Check (Test-Installed @('songselect', 'interactiveeditor', 'wpsoffice', 'serviceautomation', 'tweaks')) 'a newer one can still be removed'
+    Invoke-Setup @($data, '/COMPONENTS="songselect,interactiveeditor,songsync,wpsoffice,serviceautomation,tweaks"')
 
     Write-Host 'Choosing plugins'
     Add-Leftovers 'songsync'
     Add-Leftovers 'interactiveeditor'
     New-FakeData $dataDir 'v1'
-    Invoke-Setup @($data, '/COMPONENTS="songselect,songsync,wpsoffice,autoadvance,tweaks"')
-    Check (Test-Installed @('songselect', 'songsync', 'wpsoffice', 'autoadvance', 'tweaks')) 'the plugin left out is removed, stale files are gone'
+    Invoke-Setup @($data, '/COMPONENTS="songselect,songsync,wpsoffice,serviceautomation,tweaks"')
+    Check (Test-Installed @('songselect', 'songsync', 'wpsoffice', 'serviceautomation', 'tweaks')) 'the plugin left out is removed, stale files are gone'
     Check ((Get-Content "$dataDir\songsync\songsync.sqlite" -Raw) -eq 'songsync db v1') 'the data folder is untouched'
     $backups = Get-Backups
     Check ($backups.Count -eq 1) 'one backup made'
@@ -180,12 +180,12 @@ try {
     Set-ItemProperty "HKCU:\$regKey" -Name 'data path' -Value $json
     Start-Sleep -Seconds 1   # backup folders are named to the second
     Invoke-Setup @()
-    Check (Test-Installed @('songselect', 'songsync', 'wpsoffice', 'autoadvance', 'tweaks')) 'the same plugins are installed'
+    Check (Test-Installed @('songselect', 'songsync', 'wpsoffice', 'serviceautomation', 'tweaks')) 'the same plugins are installed'
     Check ((Get-Content "$((Get-Backups)[-1].FullName)\songsync\songsync.sqlite" -Raw) -eq 'songsync db moved') `
         'backup taken from the moved data folder'
 
     Write-Host 'Uninstall'
-    foreach ($plugin in 'songselect', 'songsync', 'wpsoffice', 'autoadvance', 'tweaks') {
+    foreach ($plugin in 'songselect', 'songsync', 'wpsoffice', 'serviceautomation', 'tweaks') {
         New-Item -ItemType Directory -Force "$contrib\plugins\$plugin\lib\__pycache__" | Out-Null
         Set-Content "$contrib\plugins\$plugin\lib\__pycache__\x.pyc" 'bytecode'
         Set-Content "$contrib\plugins\$plugin\lib\new_module.py" '# of a version that came another way'

@@ -21,7 +21,7 @@
 ;
 ; Command-line parameters (besides Inno Setup's own, such as /SILENT, /VERYSILENT and /DIR=):
 ;   /COMPONENTS="songsync,songselect"   The plugins to have installed: songselect, interactiveeditor, songsync,
-;                            wpsoffice, autoadvance, tweaks.
+;                            wpsoffice, serviceautomation, tweaks.
 ;                            Others are removed. Without it, a silent install updates the plugins already there.
 ;   /DATADIR="<folder>"      OpenLP's data folder, when it cannot be found on its own (portable mode).
 ;   /BACKUPDIR="<folder>"    Where to put the backups instead of %APPDATA%\openlp\songsync-backups.
@@ -51,7 +51,7 @@
 #define EditorSource Root + "interactive-editor\interactiveeditor"
 #define SongSyncSource Root + "songsync\songsync"
 #define WpsOfficeSource Root + "wps-office\wpsoffice"
-#define AutoAdvanceSource Root + "auto-advance\autoadvance"
+#define ServiceAutomationSource Root + "service-automation\serviceautomation"
 #define TweaksSource Root + "tweaks\tweaks"
 #define UpdatesSource Root + "plugin-updates\pluginupdates"
 
@@ -89,9 +89,9 @@
 #define public PluginFile WpsOfficeSource + "\wpsofficeplugin.py"
 #expr ReadPluginVersion
 #define WpsOfficeVersion PluginVersion
-#define public PluginFile AutoAdvanceSource + "\autoadvanceplugin.py"
+#define public PluginFile ServiceAutomationSource + "\serviceautomationplugin.py"
 #expr ReadPluginVersion
-#define AutoAdvanceVersion PluginVersion
+#define ServiceAutomationVersion PluginVersion
 #define public PluginFile TweaksSource + "\tweaksplugin.py"
 #expr ReadPluginVersion
 #define TweaksVersion PluginVersion
@@ -139,7 +139,7 @@ Name: "songselect"; Description: "SongSelect in Your Browser {#SongSelectVersion
 Name: "interactiveeditor"; Description: "Interactive Editor {#EditorVersion} - edit songs and custom slides next to how they look"; Types: custom
 Name: "songsync"; Description: "SongSync {#SongSyncVersion} - keep songs the same on several computers"; Types: custom
 Name: "wpsoffice"; Description: "WPS Office {#WpsOfficeVersion} - show presentations with WPS Office"; Types: custom
-Name: "autoadvance"; Description: "Auto Advance {#AutoAdvanceVersion} - go on by itself when a video or other item ends"; Types: custom
+Name: "serviceautomation"; Description: "Service Automation {#ServiceAutomationVersion} - start items at a time, or when another one ends"; Types: custom
 Name: "tweaks"; Description: "Tweaks {#TweaksVersion} - small corrections of OpenLP, to choose from"; Types: custom
 
 [InstallDelete]
@@ -156,11 +156,11 @@ Type: filesandordirs; Name: "{app}\plugins\songsync\__pycache__"; Check: Removes
 Type: files; Name: "{app}\plugins\wpsoffice\*.py"; Check: RemovesCode('wpsoffice')
 Type: filesandordirs; Name: "{app}\plugins\wpsoffice\lib"; Check: RemovesCode('wpsoffice')
 Type: filesandordirs; Name: "{app}\plugins\wpsoffice\__pycache__"; Check: RemovesCode('wpsoffice')
-Type: files; Name: "{app}\plugins\autoadvance\*.py"; Check: RemovesCode('autoadvance')
+Type: files; Name: "{app}\plugins\serviceautomation\*.py"; Check: RemovesCode('serviceautomation')
 Type: files; Name: "{app}\plugins\tweaks\*.py"; Check: RemovesCode('tweaks')
-Type: filesandordirs; Name: "{app}\plugins\autoadvance\lib"; Check: RemovesCode('autoadvance')
+Type: filesandordirs; Name: "{app}\plugins\serviceautomation\lib"; Check: RemovesCode('serviceautomation')
 Type: filesandordirs; Name: "{app}\plugins\tweaks\lib"; Check: RemovesCode('tweaks')
-Type: filesandordirs; Name: "{app}\plugins\autoadvance\__pycache__"; Check: RemovesCode('autoadvance')
+Type: filesandordirs; Name: "{app}\plugins\serviceautomation\__pycache__"; Check: RemovesCode('serviceautomation')
 Type: filesandordirs; Name: "{app}\plugins\tweaks\__pycache__"; Check: RemovesCode('tweaks')
 Type: files; Name: "{app}\plugins\pluginupdates\*.py"; Check: RemovesCode('pluginupdates')
 Type: filesandordirs; Name: "{app}\plugins\pluginupdates\lib"; Check: RemovesCode('pluginupdates')
@@ -171,9 +171,9 @@ Source: "{#SongSelectSource}\*"; DestDir: "{app}\plugins\songselect"; Components
 Source: "{#EditorSource}\*"; DestDir: "{app}\plugins\interactiveeditor"; Components: interactiveeditor; Check: RemovesCode('interactiveeditor'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
 Source: "{#SongSyncSource}\*"; DestDir: "{app}\plugins\songsync"; Components: songsync; Check: RemovesCode('songsync'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
 Source: "{#WpsOfficeSource}\*"; DestDir: "{app}\plugins\wpsoffice"; Components: wpsoffice; Check: RemovesCode('wpsoffice'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
-Source: "{#AutoAdvanceSource}\*"; DestDir: "{app}\plugins\autoadvance"; Components: autoadvance; Check: RemovesCode('autoadvance'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
+Source: "{#ServiceAutomationSource}\*"; DestDir: "{app}\plugins\serviceautomation"; Components: serviceautomation; Check: RemovesCode('serviceautomation'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
 Source: "{#TweaksSource}\*"; DestDir: "{app}\plugins\tweaks"; Components: tweaks; Check: RemovesCode('tweaks'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
-Source: "{#UpdatesSource}\*"; DestDir: "{app}\plugins\pluginupdates"; Components: songselect or interactiveeditor or songsync or wpsoffice or autoadvance or tweaks; Check: RemovesCode('pluginupdates'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
+Source: "{#UpdatesSource}\*"; DestDir: "{app}\plugins\pluginupdates"; Components: songselect or interactiveeditor or songsync or wpsoffice or serviceautomation or tweaks; Check: RemovesCode('pluginupdates'); Excludes: "__pycache__,*.pyc"; Flags: recursesubdirs ignoreversion
 
 [UninstallDelete]
 ; Everything a plugin has, not only what this installer put there: also byte code OpenLP's Python wrote, and the files
@@ -194,13 +194,13 @@ Type: files; Name: "{app}\plugins\wpsoffice\*.py"
 Type: filesandordirs; Name: "{app}\plugins\wpsoffice\lib"
 Type: filesandordirs; Name: "{app}\plugins\wpsoffice\__pycache__"
 Type: dirifempty; Name: "{app}\plugins\wpsoffice"
-Type: files; Name: "{app}\plugins\autoadvance\*.py"
+Type: files; Name: "{app}\plugins\serviceautomation\*.py"
 Type: files; Name: "{app}\plugins\tweaks\*.py"
-Type: filesandordirs; Name: "{app}\plugins\autoadvance\lib"
+Type: filesandordirs; Name: "{app}\plugins\serviceautomation\lib"
 Type: filesandordirs; Name: "{app}\plugins\tweaks\lib"
-Type: filesandordirs; Name: "{app}\plugins\autoadvance\__pycache__"
+Type: filesandordirs; Name: "{app}\plugins\serviceautomation\__pycache__"
 Type: filesandordirs; Name: "{app}\plugins\tweaks\__pycache__"
-Type: dirifempty; Name: "{app}\plugins\autoadvance"
+Type: dirifempty; Name: "{app}\plugins\serviceautomation"
 Type: dirifempty; Name: "{app}\plugins\tweaks"
 Type: files; Name: "{app}\plugins\pluginupdates\*.py"
 Type: filesandordirs; Name: "{app}\plugins\pluginupdates\lib"
@@ -478,7 +478,7 @@ var
   I: Integer;
   Any: Boolean;
 begin
-  Names := ['songselect', 'interactiveeditor', 'songsync', 'wpsoffice', 'autoadvance', 'tweaks'];
+  Names := ['songselect', 'interactiveeditor', 'songsync', 'wpsoffice', 'serviceautomation', 'tweaks'];
   Any := False;
   for I := 0 to GetArrayLength(Names) - 1 do
     Any := Any or IsPluginInstalled(Names[I]);
@@ -514,7 +514,7 @@ begin
     'interactiveeditor': Result := '{#EditorVersion}';
     'songsync': Result := '{#SongSyncVersion}';
     'wpsoffice': Result := '{#WpsOfficeVersion}';
-    'autoadvance': Result := '{#AutoAdvanceVersion}';
+    'serviceautomation': Result := '{#ServiceAutomationVersion}';
     'tweaks': Result := '{#TweaksVersion}';
     'pluginupdates': Result := '{#UpdatesVersion}';
   end;
@@ -534,7 +534,7 @@ function RemovesCode(Name: String): Boolean;
 begin
   { Plugin Updates is no choice of its own: it comes with any other }
   if Name = 'pluginupdates' then
-    Result := not (WizardIsComponentSelected('songselect or interactiveeditor or songsync or wpsoffice or autoadvance or tweaks') and IsNewerInstalled(Name))
+    Result := not (WizardIsComponentSelected('songselect or interactiveeditor or songsync or wpsoffice or serviceautomation or tweaks') and IsNewerInstalled(Name))
   else
     Result := not (WizardIsComponentSelected(Name) and IsNewerInstalled(Name));
 end;
@@ -552,7 +552,7 @@ begin
   NameNewerVersion('interactiveeditor', 'Interactive Editor', Text);
   NameNewerVersion('songsync', 'SongSync', Text);
   NameNewerVersion('wpsoffice', 'WPS Office', Text);
-  NameNewerVersion('autoadvance', 'Auto Advance', Text);
+  NameNewerVersion('serviceautomation', 'Service Automation', Text);
   NameNewerVersion('tweaks', 'Tweaks', Text);
 end;
 
@@ -597,7 +597,7 @@ begin
              RemovedPlugin('interactiveeditor', 'Interactive Editor') +
              RemovedPlugin('songsync', 'SongSync') +
              RemovedPlugin('wpsoffice', 'WPS Office') +
-             RemovedPlugin('autoadvance', 'Auto Advance') +
+             RemovedPlugin('serviceautomation', 'Service Automation') +
              RemovedPlugin('tweaks', 'Tweaks');
   if Removed <> '' then
     Result := Result + NewLine + NewLine + 'Will be removed:' + NewLine + Removed;
@@ -605,7 +605,7 @@ begin
           KeptPlugin('interactiveeditor', 'Interactive Editor') +
           KeptPlugin('songsync', 'SongSync') +
           KeptPlugin('wpsoffice', 'WPS Office') +
-          KeptPlugin('autoadvance', 'Auto Advance') +
+          KeptPlugin('serviceautomation', 'Service Automation') +
           KeptPlugin('tweaks', 'Tweaks');
   if Kept <> '' then
     Result := Result + NewLine + NewLine + 'Already newer than in this installer, and kept:' + NewLine + Kept;
@@ -639,7 +639,7 @@ begin
     RetireOldInstaller('interactiveeditor', '{#OldEditorId}');
     RemoveDir(ExpandConstant('{app}\plugins\songselect'));
     RemoveDir(ExpandConstant('{app}\plugins\wpsoffice'));
-    RemoveDir(ExpandConstant('{app}\plugins\autoadvance'));
+    RemoveDir(ExpandConstant('{app}\plugins\serviceautomation'));
     RemoveDir(ExpandConstant('{app}\plugins\tweaks'));
     RemoveDir(ExpandConstant('{app}\plugins\pluginupdates'));
   end;
@@ -660,8 +660,8 @@ begin
     Text := Text + #13#10 + #13#10 + 'SongSync, the first time: enter the server in Settings > Configure OpenLP > SongSync.';
   if WizardIsComponentSelected('wpsoffice') then
     Text := Text + #13#10 + #13#10 + 'WPS Office: set Presentations to Active in Settings > Manage Plugins.';
-  if WizardIsComponentSelected('autoadvance') then
-    Text := Text + #13#10 + #13#10 + 'Auto Advance: right-click an item in the service, and choose When It Ends.';
+  if WizardIsComponentSelected('serviceautomation') then
+    Text := Text + #13#10 + #13#10 + 'Service Automation: right-click an item in the service, and choose Start at Time of Day or When It Ends.';
   if WizardIsComponentSelected('tweaks') then
     Text := Text + #13#10 + #13#10 + 'Tweaks: choose them in Settings > Configure OpenLP > Tweaks.';
   if BackupFolder <> '' then

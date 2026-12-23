@@ -24,16 +24,19 @@ Tests for the plugin: what happens when an item ends, choosing it, and keeping i
 They use OpenLP's own service manager and service items. The live controller is a stand-in.
 """
 import json
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 from PyQt5 import QtCore, QtWidgets
 
-from autoadvance import autoadvanceplugin
-from autoadvance.autoadvanceplugin import AutoAdvancePlugin, is_supported
-from autoadvance.lib.ending import Action, Ending, ensure_ending, get_ending
-from autoadvance.lib.endingdialog import EndingDialog
+from serviceautomation import serviceautomationplugin
+from serviceautomation.serviceautomationplugin import ServiceAutomationPlugin, is_supported
+from serviceautomation.lib.ending import Action, Ending, ensure_ending, get_ending, get_start, set_start
+from serviceautomation.lib.endingdialog import EndingDialog
+from serviceautomation.lib.schedule import next_moment, show_time
+from serviceautomation.lib.startdialog import StartDialog
 from openlp.core.common.actions import ActionList
 from openlp.core.lib import ItemCapabilities
 from openlp.core.lib.plugin import PluginStatus
@@ -114,7 +117,7 @@ def make_item(title, slides=1, capability=None):
 @pytest.fixture
 def openlp(settings, state, registry, qtbot, monkeypatch):
     """OpenLP with a service: a video, slides, a welcome image and a presentation, and the plugin."""
-    monkeypatch.setattr(autoadvanceplugin, 'get_version', lambda: {'version': '3.1.7'})
+    monkeypatch.setattr(serviceautomationplugin, 'get_version', lambda: {'version': '3.1.7'})
     # It has the actions of the test before
     monkeypatch.setattr(ActionList, 'instance', None)
     monkeypatch.setattr(ActionList, 'shortcut_map', {})
@@ -140,10 +143,11 @@ def openlp(settings, state, registry, qtbot, monkeypatch):
     manager.service_items = [{'service_item': item, 'order': number, 'expanded': False, 'selected': False}
                              for number, item in enumerate(items, start=1)]
     manager.repaint_service_list(0, -1)
-    plugin = AutoAdvancePlugin()
+    plugin = ServiceAutomationPlugin()
     plugin.initialise()
     yield SimpleNamespace(live=live, media=media, manager=manager, items=items, plugin=plugin, registry=registry)
     if plugin.advancer:
+        plugin.scheduler.stop()
         plugin.advancer.stop()
 
 
@@ -177,9 +181,9 @@ def test_supported_versions(version, supported):
 
 
 def test_other_versions_disable_the_plugin(openlp, monkeypatch):
-    monkeypatch.setattr(autoadvanceplugin, 'get_version', lambda: {'version': '3.2.0'})
-    openlp.registry.remove('auto_advance_plugin')
-    assert AutoAdvancePlugin().status == PluginStatus.Disabled
+    monkeypatch.setattr(serviceautomationplugin, 'get_version', lambda: {'version': '3.2.0'})
+    openlp.registry.remove('service_automation_plugin')
+    assert ServiceAutomationPlugin().status == PluginStatus.Disabled
 
 
 def test_video_goes_to_chosen_item(openlp, qtbot):
@@ -451,3 +455,211 @@ def test_useless_data_in_a_service_file(data):
 def test_wrong_data_in_a_service_file():
     ending = Ending.from_dict({'id': 'a', 'action': ['x'], 'target': 5, 'seconds': 10 ** 9})
     assert ending.to_dict() == {'id': 'a', 'action': Action.Nothing, 'target': None, 'seconds': 3600}
+
+
+class Clock:
+    """The time for the schedule. Its own timer does not run, so that only ``at()`` looks at the clock."""
+    def __init__(self, openlp, time):
+        self.scheduler = openlp.plugin.scheduler
+        self.scheduler.timer.stop()
+        self.scheduler.now = lambda: self.time
+        self.time = self.scheduler.last = self.read(time)
+
+    @staticmethod
+    def read(time):
+        return datetime.fromisoformat(f'2026-12-27 {time}')
+
+    def at(self, time):
+        self.time = time if isinstance(time, datetime) else self.read(time)
+        self.scheduler.on_tick()
+
+    def is_announcing(self):
+        return not self.scheduler.notice.isHidden()
+
+
+def test_item_starts_at_its_time(openlp):
+    set_start(openlp.items[2], '09:55')
+    clock = Clock(openlp, '09:00:00')
+    clock.at('09:54:59')
+    assert openlp.live.service_item is None
+    clock.at('09:55:00')
+    assert is_live(openlp, openlp.items[2])
+    # Only once
+    openlp.manager.set_item(1)
+    clock.at('09:55:01')
+    assert is_live(openlp, openlp.items[1])
+
+
+def test_video_starts_at_its_time(openlp):
+    set_start(openlp.items[0], '09:55')
+    clock = Clock(openlp, '09:54:59')
+    openlp.manager.set_item(1)
+    clock.at('09:55:00')
+    assert is_live(openlp, openlp.items[0]) and openlp.live.media_info.is_playing
+
+
+def test_schedule_ends_a_loop_and_shows_the_screen(openlp):
+    openlp.live.play_slides_loop.isChecked.return_value = True
+    openlp.manager.set_item(1)
+    openlp.live.set_hide_mode(HideMode.Blank)
+    set_start(openlp.items[2], '09:55')
+    clock = Clock(openlp, '09:54:59')
+    clock.at('09:55:00')
+    assert is_live(openlp, openlp.items[2]) and openlp.live.current_hide_mode is None
+
+
+def test_schedule_cancels_a_wait(openlp):
+    choose(openlp.items[0], Action.Next, seconds=600)
+    set_start(openlp.items[2], '09:55')
+    clock = Clock(openlp, '09:54:59')
+    play_to_end(openlp)
+    clock.at('09:55:00')
+    assert is_live(openlp, openlp.items[2]) and not openlp.plugin.advancer.timer.isActive()
+
+
+def test_notice(openlp):
+    set_start(openlp.items[2], '09:55')
+    clock = Clock(openlp, '09:00:00')
+    clock.at('09:53:59')
+    assert not clock.is_announcing()
+    clock.at('09:54:00')
+    assert clock.is_announcing() and '60 s' in clock.scheduler.notice.label.text()
+    clock.at('09:54:50')
+    assert '"Welcome"' in clock.scheduler.notice.label.text() and '11 s' in clock.scheduler.notice.label.text()
+    clock.at('09:55:00')
+    assert not clock.is_announcing()
+
+
+def test_cancelling(openlp):
+    set_start(openlp.items[2], '09:55')
+    clock = Clock(openlp, '09:54:00')
+    clock.at('09:54:30')
+    clock.scheduler.notice.cancel_button.click()
+    assert not clock.is_announcing()
+    clock.at('09:54:31')
+    assert not clock.is_announcing()
+    clock.at('09:55:00')
+    assert openlp.live.service_item is None
+    # Only this time
+    clock.at(clock.read('09:54:59') + timedelta(days=1))
+    clock.at(clock.read('09:55:00') + timedelta(days=1))
+    assert is_live(openlp, openlp.items[2])
+
+
+def test_time_that_is_over(openlp):
+    set_start(openlp.items[2], '09:55')
+    clock = Clock(openlp, '09:55:01')
+    clock.at('09:56:00')
+    assert openlp.live.service_item is None and not clock.is_announcing()
+
+
+def test_computer_that_slept(openlp):
+    set_start(openlp.items[2], '09:55')
+    clock = Clock(openlp, '09:00:00')
+    clock.at('10:30:00')
+    assert openlp.live.service_item is None
+
+
+def test_clock_that_is_set_back(openlp):
+    set_start(openlp.items[2], '09:55')
+    clock = Clock(openlp, '10:30:00')
+    clock.at('09:54:59')
+    assert openlp.live.service_item is None
+    clock.at('09:55:00')
+    assert is_live(openlp, openlp.items[2])
+
+
+def test_midnight(openlp):
+    set_start(openlp.items[2], '00:00')
+    clock = Clock(openlp, '23:59:30')
+    clock.at('23:59:59')
+    assert clock.is_announcing()
+    clock.at(clock.read('00:00:00') + timedelta(days=1))
+    assert is_live(openlp, openlp.items[2])
+
+
+def test_items_with_the_same_time(openlp):
+    set_start(openlp.items[1], '09:55')
+    set_start(openlp.items[2], '09:55')
+    clock = Clock(openlp, '09:54:59')
+    clock.at('09:55:00')
+    assert is_live(openlp, openlp.items[1])
+
+
+def test_scheduled_item_that_cannot_be_shown(openlp):
+    set_start(openlp.items[2], '09:55')
+    openlp.items[2].is_valid = False
+    clock = Clock(openlp, '09:54:59')
+    clock.at('09:55:00')
+    assert openlp.live.service_item is None
+
+
+@pytest.mark.parametrize('is_playing', [True, False])
+def test_item_that_is_live_already(openlp, is_playing):
+    set_start(openlp.items[0], '09:55')
+    clock = Clock(openlp, '09:54:59')
+    openlp.manager.set_item(0)
+    openlp.live.media_info.is_playing = is_playing
+    before = openlp.live.service_item
+    clock.at('09:55:00')
+    # It is not started over, but plays
+    assert openlp.live.service_item is before and openlp.live.media_info.is_playing
+
+
+def test_next_moment():
+    now = datetime(2026, 12, 31, 9, 55)
+    assert next_moment('09:56', now) == datetime(2026, 12, 31, 9, 56)
+    assert next_moment('09:55', now) == datetime(2027, 1, 1, 9, 55)
+
+
+def test_start_dialog(openlp, qtbot, monkeypatch):
+    manager, item = openlp.manager, openlp.items[3]
+    dialog = StartDialog(None, item)
+    qtbot.addWidget(dialog)
+    assert dialog.time_edit.time().minute() % 5 == 0 and not dialog.time_edit.isEnabled()
+    dialog.accept()
+    assert get_start(item) is None
+
+    def answer(dialog):
+        dialog.check_box.setChecked(True)
+        dialog.time_edit.setTime(QtCore.QTime(9, 55))
+        assert dialog.time_edit.isEnabled() and ' h ' in dialog.hint_label.text()
+        dialog.accept()
+        return True
+    monkeypatch.setattr(StartDialog, 'exec', answer)
+    manager.repaint_service_list(3, -1)
+    manager.menu.aboutToShow.emit()
+    assert openlp.plugin.service_list.start_action.isVisible()
+    openlp.plugin.service_list.start_action.trigger()
+    assert get_start(item) == '09:55'
+    assert manager.service_manager_list.topLevelItem(3).text(0) == f'{show_time("09:55")}  Talk'
+    choose(openlp.items[0], Action.Next)
+    set_start(openlp.items[0], '10:00')
+    manager.repaint_service_list(0, -1)
+    assert manager.service_manager_list.topLevelItem(0).text(0) == f'{show_time("10:00")}  Video  \u2192 next'
+
+
+def test_start_in_a_service_file(openlp):
+    set_start(openlp.items[1], '09:55')
+    data = json.loads(json.dumps(openlp.items[1].get_service_repr(True)))
+    item = ServiceItem()
+    item.set_from_service({'serviceitem': data}, version=3)
+    assert get_start(item) == '09:55'
+    edited = make_item('Edited')
+    edited.merge(item)
+    assert get_start(edited) == '09:55'
+
+
+@pytest.mark.parametrize('start', ['24:00', '9:55', '09:60', '09:55\n', 'x', 955, None, ['09:55']])
+def test_wrong_start_in_a_service_file(start):
+    item = ServiceItem()
+    set_start(item, start)
+    assert get_start(item) is None
+
+
+def test_switching_off_stops_the_schedule(openlp):
+    scheduler = openlp.plugin.scheduler
+    openlp.plugin.toggle_status(PluginStatus.Inactive)
+    assert not scheduler.timer.isActive() and scheduler.notice is None and openlp.plugin.scheduler is None
+    openlp.plugin.toggle_status(PluginStatus.Active)
+    assert openlp.plugin.scheduler.timer.isActive()

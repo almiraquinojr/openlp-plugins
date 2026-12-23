@@ -18,7 +18,7 @@ TITLES = {
     'interactiveeditor': 'Interactive Editor',
     'songsync': 'SongSync',
     'wpsoffice': 'WPS Office',
-    'autoadvance': 'Auto Advance',
+    'serviceautomation': 'Service Automation',
     'tweaks': 'Tweaks',
     'pluginupdates': 'Plugin Updates',
 }

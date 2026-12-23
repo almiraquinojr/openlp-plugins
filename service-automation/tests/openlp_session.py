@@ -21,11 +21,11 @@
 """
 Plays a service that goes on by itself in a real OpenLP.
 
-    python auto-advance/tests/openlp_session.py <video> <OpenLP.exe>
+    python service-automation/tests/openlp_session.py <video> <OpenLP.exe>
 
 It needs Windows, an installed OpenLP, and a video of 3 to 4 seconds. OpenLP must not be running. It gets its own
 temporary data folder and settings, so it does not touch the installed plugins. Its display is a small window at the
-top left of the screen, which must stay uncovered. It takes about 40 seconds. With SESSION_SCREENSHOTS set to a folder,
+top left of the screen, which must stay uncovered. It takes about 50 seconds. With SESSION_SCREENSHOTS set to a folder,
 the pictures and the log are kept there.
 """
 import json
@@ -56,6 +56,7 @@ update%20check=false
 # Loaded by OpenLP as if it were a plugin, so that it also works in an installed OpenLP
 DRIVER = r'''
 import ctypes, faulthandler, json, os, time, traceback
+from datetime import datetime
 from pathlib import Path
 from PyQt5 import QtCore, QtWidgets
 from openlp.core.common.registry import Registry
@@ -139,7 +140,22 @@ def choose(position, action, target=None, seconds=0, picture=None):
             dialog.grab().save(str(sandbox / picture))
         dialog.accept()
     QtCore.QTimer.singleShot(300, answer)
-    Registry().get('auto_advance_plugin').service_list.action.trigger()
+    Registry().get('service_automation_plugin').service_list.action.trigger()
+
+
+def choose_start(position, hour, minute):
+    manager = Registry().get('service_manager')
+    manager.repaint_service_list(position, -1)
+
+    def answer():
+        dialog = QtWidgets.QApplication.activeModalWidget()
+        dialog.check_box.setChecked(True)
+        dialog.time_edit.setTime(QtCore.QTime(hour, minute))
+        until(lambda: False, .3)
+        dialog.grab().save(str(sandbox / 'start.png'))
+        dialog.accept()
+    QtCore.QTimer.singleShot(300, answer)
+    Registry().get('service_automation_plugin').service_list.start_action.trigger()
 
 
 def live_title():
@@ -168,6 +184,7 @@ def scenario():
     choose(1, 'next', None, 3)
     choose(2, 'next', None, 1)
     choose(3, 'again')
+    choose_start(1, 9, 55)
     # What the user sees when right-clicking
     menu = manager.menu
     QtCore.QTimer.singleShot(500, lambda: (menu.grab().save(str(sandbox / 'menu.png')), menu.close()))
@@ -204,6 +221,20 @@ def scenario():
     check(until(lambda: not is_theme(), 2), 'it is on the screen', pixel())
     until(lambda: live.vlc_media_player.get_time() > 1500, 5)
     check(until(lambda: 0 < live.vlc_media_player.get_time() < 1000, 6), 'it plays again')
+    # The clock ends what goes on forever. For the plugin, it is 5 seconds before the time.
+    scheduler = Registry().get('service_automation_plugin').scheduler
+    began, base = datetime.now(), datetime.now().replace(hour=9, minute=54, second=55)
+    scheduler.now = lambda: base + (datetime.now() - began)
+    scheduler.last = base
+    check(until(lambda: scheduler.notice.isVisible(), 2), 'the user is told that an item starts')
+    manager.grab().save(str(sandbox / 'notice.png'))
+    check(until(lambda: live_title() == 'Welcome', 7), 'it starts at its time', live_title())
+    check(abs((scheduler.now() - base).total_seconds() - 5) < 1.5, 'not too early or late', scheduler.now())
+    check(until(is_theme, 1.5) and not scheduler.notice.isVisible(), 'it is on the screen at once', pixel())
+    # Back to the video
+    manager.set_item(3)
+    media.media_play(live)
+    until(lambda: live.vlc_media_player.get_time() > 500, 5)
     # Stopped by hand, it does not go on
     media.on_media_stop()
     until(lambda: False, 2)
@@ -242,7 +273,7 @@ def play(sandbox, video, openlp_exe):
         (sandbox / folder).mkdir(parents=True)
     (sandbox / 'portable' / 'Data' / 'OpenLP.ini').write_text(SETTINGS)
     plugins = sandbox / 'home' / 'openlp' / 'data' / 'contrib' / 'plugins'
-    shutil.copytree(REPO / 'auto-advance' / 'autoadvance', plugins / 'autoadvance',
+    shutil.copytree(REPO / 'service-automation' / 'serviceautomation', plugins / 'serviceautomation',
                     ignore=shutil.ignore_patterns('__pycache__'))
     (plugins / 'driver').mkdir()
     (plugins / 'driver' / 'driverplugin.py').write_text(DRIVER)
@@ -267,7 +298,7 @@ def play(sandbox, video, openlp_exe):
 def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
-    sandbox = Path(tempfile.mkdtemp(prefix='openlp-auto-advance-'))
+    sandbox = Path(tempfile.mkdtemp(prefix='openlp-service-automation-'))
     try:
         return 0 if play(sandbox, Path(sys.argv[1]).resolve(), sys.argv[2]) else 1
     finally:

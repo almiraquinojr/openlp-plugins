@@ -31,12 +31,12 @@ from .ending import MAX_SECONDS, Action, actions_for, ensure_ending, get_ending
 
 def action_text(action):
     return {
-        Action.Nothing: translate('AutoAdvancePlugin', 'Do nothing'),
-        Action.Next: translate('AutoAdvancePlugin', 'Go to the next item'),
-        Action.Item: translate('AutoAdvancePlugin', 'Go to this item:'),
-        Action.Again: translate('AutoAdvancePlugin', 'Play it again'),
-        Action.Blank: translate('AutoAdvancePlugin', 'Blank the screen'),
-        Action.Theme: translate('AutoAdvancePlugin', 'Show only the theme'),
+        Action.Nothing: translate('ServiceAutomationPlugin', 'Do nothing'),
+        Action.Next: translate('ServiceAutomationPlugin', 'Go to the next item'),
+        Action.Item: translate('ServiceAutomationPlugin', 'Go to this item:'),
+        Action.Again: translate('ServiceAutomationPlugin', 'Play it again'),
+        Action.Blank: translate('ServiceAutomationPlugin', 'Blank the screen'),
+        Action.Theme: translate('ServiceAutomationPlugin', 'Show only the theme'),
     }[action]
 
 
@@ -57,7 +57,7 @@ class EndingDialog(QtWidgets.QDialog):
         ending = get_ending(self.item)
         is_new = ending is None or ending.action == Action.Nothing
         self.setObjectName('ending_dialog')
-        self.setWindowTitle(translate('AutoAdvancePlugin', 'When "{title}" Ends').format(
+        self.setWindowTitle(translate('ServiceAutomationPlugin', 'When "{title}" Ends').format(
             title=self.item.get_display_title()))
         self.setMinimumWidth(420)
         self.main_layout = QtWidgets.QVBoxLayout(self)
@@ -83,13 +83,13 @@ class EndingDialog(QtWidgets.QDialog):
             else:
                 self.main_layout.addWidget(button)
         self.seconds_spin_box = QtWidgets.QSpinBox(self)
-        self.seconds_spin_box.setSuffix(translate('AutoAdvancePlugin', ' s'))
+        self.seconds_spin_box.setSuffix(translate('ServiceAutomationPlugin', ' s'))
         is_media = self.item.is_media()
         self.seconds_spin_box.setRange(0 if is_media else 1, MAX_SECONDS)
         self.seconds_spin_box.setValue((0 if is_media else default_seconds) if is_new else ending.seconds)
         self.seconds_label = QtWidgets.QLabel(
-            translate('AutoAdvancePlugin', 'Wait after the end:') if is_media else
-            translate('AutoAdvancePlugin', 'Time on the last slide:'), self)
+            translate('ServiceAutomationPlugin', 'Wait after the end:') if is_media else
+            translate('ServiceAutomationPlugin', 'Time on the last slide:'), self)
         self.seconds_label.setBuddy(self.seconds_spin_box)
         row = QtWidgets.QHBoxLayout()
         row.addWidget(self.seconds_label)

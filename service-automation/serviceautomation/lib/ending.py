@@ -28,7 +28,7 @@ from openlp.core.lib.serviceitem import ServiceItem
 
 from .clock import is_time
 from .countdown import KEY as COUNTDOWN_KEY
-from .countdown import Countdown, get_countdown, set_countdown
+from .countdown import Countdown, get_countdown, set_countdown, use_own_theme
 
 log = logging.getLogger(__name__)
 
@@ -149,7 +149,7 @@ def keep_in_service_files():
     if hasattr(ServiceItem.get_service_repr, KEY):
         return
     original_save, original_load = ServiceItem.get_service_repr, ServiceItem.set_from_service
-    original_merge = ServiceItem.merge
+    original_merge, original_update_theme = ServiceItem.merge, ServiceItem.update_theme
 
     def get_service_repr(self, lite_save):
         data = original_save(self, lite_save)
@@ -169,13 +169,22 @@ def keep_in_service_files():
         set_start(self, header.get(START_KEY))
         if self.is_text():
             set_countdown(self, Countdown.from_dict(header.get(COUNTDOWN_KEY)))
+            if get_countdown(self) is not None:
+                use_own_theme(self)
 
     def merge(self, other):
         original_merge(self, other)
         setattr(self, KEY, get_ending(other))
         set_start(self, get_start(other))
 
+    def update_theme(self, theme):
+        # "Change Item Theme" in the menu of the item
+        original_update_theme(self, theme)
+        if get_countdown(self) is not None:
+            use_own_theme(self)
+
     setattr(get_service_repr, KEY, True)
     ServiceItem.get_service_repr = get_service_repr
     ServiceItem.set_from_service = set_from_service
     ServiceItem.merge = merge
+    ServiceItem.update_theme = update_theme

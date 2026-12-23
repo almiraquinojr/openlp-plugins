@@ -142,6 +142,7 @@ def openlp(settings, state, registry, qtbot, monkeypatch):
     qtbot.addWidget(main_window)
     registry.register('main_window', main_window)
     registry.register('preview_controller', MagicMock())
+    registry.register('theme_manager', MagicMock(**{'get_theme_names.return_value': ['Red', 'Blue']}))
     live = LiveController()
     registry.register('live_controller', live)
     media = MediaController(live)
@@ -817,7 +818,7 @@ def test_replace_time():
 
 
 def test_countdown_dialog(openlp, qtbot):
-    dialog = CountdownDialog(None)
+    dialog = CountdownDialog(None, ['Red', 'Blue'])
     qtbot.addWidget(dialog)
     ok = dialog.button_box.button(QtWidgets.QDialogButtonBox.Ok)
     assert dialog.countdown().until and dialog.time_edit.isEnabled() and not dialog.minutes_spin_box.isEnabled()
@@ -827,7 +828,7 @@ def test_countdown_dialog(openlp, qtbot):
     assert not ok.isEnabled()
     dialog.seconds_spin_box.setValue(30)
     assert ok.isEnabled() and dialog.countdown().seconds == 30
-    again = CountdownDialog(None, Countdown('Soon', 90))
+    again = CountdownDialog(None, ['Red', 'Blue'], Countdown('Soon', 90))
     qtbot.addWidget(again)
     assert again.countdown().to_dict() == {'text': 'Soon', 'seconds': 90, 'until': None}
 
@@ -902,3 +903,54 @@ def test_theme_video_is_shown_with_the_screen(openlp, has_video):
     clock.at('09:55:00')
     assert openlp.live.current_hide_mode is None
     assert openlp.media.shown == ([openlp.live.service_item] if has_video else [])
+
+
+def has_own_theme(item):
+    return item.is_capable(ItemCapabilities.ProvidesOwnTheme)
+
+
+def test_theme_of_a_countdown(openlp):
+    plain, red = countdowns.make_item(Countdown('', 300)), countdowns.make_item(Countdown('', 300), 'Red')
+    assert plain.theme is None and not has_own_theme(plain)
+    assert red.theme == 'Red' and has_own_theme(red)
+    # "Change Item Theme"
+    red.update_theme('Blue')
+    assert red.theme == 'Blue' and red.capabilities.count(ItemCapabilities.ProvidesOwnTheme) == 1
+    red.update_theme(None)
+    assert not has_own_theme(red)
+    openlp.items[1].update_theme('Red')
+    assert not has_own_theme(openlp.items[1])
+
+
+@pytest.mark.parametrize('theme, is_known', [('Red', True), ('Gone', False), (None, False)])
+def test_theme_of_a_countdown_in_a_service_file(openlp, theme, is_known):
+    item = countdowns.make_item(Countdown('', 300), theme)
+    # Saved on a computer that has the theme
+    if theme and not is_known:
+        item.add_capability(ItemCapabilities.ProvidesOwnTheme)
+    loaded = ServiceItem()
+    loaded.set_from_service({'serviceitem': json.loads(json.dumps(item.get_service_repr(True)))}, version=3)
+    assert loaded.theme == theme and has_own_theme(loaded) is is_known
+
+
+def test_choosing_the_theme_of_a_countdown(openlp, qtbot, monkeypatch):
+    manager, service_list = openlp.manager, openlp.plugin.service_list
+    dialog = CountdownDialog(None, ['Red'], Countdown('', 300), 'Gone')
+    qtbot.addWidget(dialog)
+    assert dialog.theme() == 'Gone'
+    monkeypatch.setattr(ServiceItem, 'render_text_items', lambda self: None)
+
+    def answer(dialog):
+        answer.before = dialog.theme()
+        dialog.theme_combo_box.setCurrentIndex(answer.index)
+        dialog.accept()
+        return True
+    monkeypatch.setattr(CountdownDialog, 'exec', answer)
+    answer.index = 2
+    service_list.add_action.trigger()
+    item = manager.service_items[-1]['service_item']
+    assert answer.before is None and item.theme == 'Blue'
+    manager.set_item(4)
+    answer.index = 0
+    service_list.edit_action.trigger()
+    assert answer.before == 'Blue' and item.theme is None and openlp.live.service_item.theme is None

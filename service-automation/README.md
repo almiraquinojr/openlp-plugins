@@ -76,8 +76,11 @@ Choose *Add Countdown* in the toolbar of the service, the button with a stopwatc
 To play the opening video when it reaches zero, right-click the countdown and choose *When It Ends...*. It can also start
 by itself, with *Start at Time of Day...*. If you choose neither, it stays at 00:00.
 
-The countdown is an item with text, so it gets the theme that others in the service have. The stage view and the remote
-show the time too. *Edit Countdown...* in its menu also works while it is live; one of the kind *For* starts again then.
+Under *Theme* you can give the countdown a theme of its own, which it then has whatever *Theme Level* is in OpenLP's
+settings. *Default* is the theme that other items in the service get. A computer that does not have the chosen theme uses
+the default one.
+
+The stage view and the remote show the time too. *Edit Countdown...* in its menu also works while it is live; one of the kind *For* starts again then.
 While the screen is blanked, the time goes on, but nothing happens at zero until you show the screen again.
 
 ## Good to know

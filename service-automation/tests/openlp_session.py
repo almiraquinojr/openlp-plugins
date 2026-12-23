@@ -102,6 +102,11 @@ def is_theme():
     return red > 150 and green < 80 and blue < 80
 
 
+def is_blue():
+    red, green, blue = pixel()
+    return blue > 150 and red < 80 and green < 80
+
+
 def add_video():
     library = Registry().get('media_plugin').media_item
     if not library.list_view.topLevelItemCount():
@@ -158,7 +163,7 @@ def choose_start(position, hour, minute):
     Registry().get('service_automation_plugin').service_list.start_action.trigger()
 
 
-def choose_countdown(action, seconds):
+def choose_countdown(action, seconds, theme=None):
     def answer():
         dialog = QtWidgets.QApplication.activeModalWidget()
         until(lambda: False, .3)
@@ -167,6 +172,7 @@ def choose_countdown(action, seconds):
         dialog.for_button.setChecked(True)
         dialog.minutes_spin_box.setValue(0)
         dialog.seconds_spin_box.setValue(seconds)
+        dialog.theme_combo_box.setCurrentIndex(max(dialog.theme_combo_box.findText(theme or ''), 0))
         dialog.accept()
     QtCore.QTimer.singleShot(300, answer)
     action.trigger()
@@ -185,6 +191,9 @@ def scenario():
     theme.theme_name = 'red'
     theme.background_type = 'solid'
     theme.background_color = '#c80000'
+    themes.save_theme(theme)
+    themes.load_themes()
+    theme.theme_name, theme.background_color = 'blue', '#0000c8'
     themes.save_theme(theme)
     themes.load_themes()
     themes.global_theme = 'red'
@@ -287,8 +296,19 @@ def scenario():
     theme.background_filename = themes.theme_path / 'moving' / video.name
     themes.save_theme(theme)
     themes.load_themes()
+    manager.repaint_service_list(4, -1)
+    # Of its own, also with the theme level "Global"
+    choose_countdown(service_list.edit_action, 59, 'blue')
+    manager.set_item(4)
+    check(until(is_blue, 2), 'a countdown has a theme of its own', pixel())
+    choose_countdown(service_list.edit_action, 59, 'red')
+    check(until(is_theme, 2), 'which can be changed while it is live', pixel())
+    choose_countdown(service_list.edit_action, 59)
     themes.global_theme = 'moving'
     Registry().get('settings').setValue('media/media auto start', QtCore.Qt.Checked)
+    # Not the countdown, as an item that is live already does not start over
+    manager.set_item(1)
+    until(lambda: False, .3)
     live.set_hide_mode(1)
     began, base = datetime.now(), datetime.now().replace(hour=9, minute=54, second=59)
     scheduler.last = base
@@ -297,7 +317,8 @@ def scenario():
     ending.set_start(manager.service_items[4]['service_item'], '09:55')
     check(until(lambda: 'Countdown' in live_title(), 4), 'a countdown starts at its time', live_title())
     check(until(lambda: live.vlc_widget.isVisible(), 1), "with the theme's video, though the screen was blanked")
-    check(until(lambda: live.vlc_media_player.get_time() > 300, 3), 'it plays')
+    check(until(lambda: live.vlc_media_player.get_time() > 300, 3), 'it plays',
+          [live.vlc_media_player.get_time(), live.media_info.is_playing, live.media_info.is_theme_background])
     Registry().get('settings').setValue('media/media auto start', QtCore.Qt.Unchecked)
     # Stopped by hand, it does not go on
     manager.set_item(3)

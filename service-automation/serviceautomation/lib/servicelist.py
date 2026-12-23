@@ -131,9 +131,9 @@ class ServiceList(RegistryProperties):
         dialog.deleteLater()
 
     def on_add_countdown(self, checked=False):
-        dialog = CountdownDialog(self.main_window)
+        dialog = CountdownDialog(self.main_window, self.theme_manager.get_theme_names())
         if dialog.exec():
-            self.service_manager.add_service_item(make_item(dialog.countdown()))
+            self.service_manager.add_service_item(make_item(dialog.countdown(), dialog.theme()))
         dialog.deleteLater()
 
     def on_edit_countdown(self, checked=False):
@@ -142,9 +142,10 @@ class ServiceList(RegistryProperties):
         if position == -1:
             return
         item = manager.service_items[position]['service_item']
-        dialog = CountdownDialog(self.main_window, get_countdown(item))
+        dialog = CountdownDialog(self.main_window, self.theme_manager.get_theme_names(), get_countdown(item),
+                                 item.theme)
         if dialog.exec():
-            fill_item(item, dialog.countdown())
+            fill_item(item, dialog.countdown(), dialog.theme())
             manager.repaint_service_list(position, -1)
             manager.set_modified()
             # Only does something when it is live: it starts again with the new time

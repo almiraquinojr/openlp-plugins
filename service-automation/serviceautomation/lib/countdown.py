@@ -33,6 +33,7 @@ from PyQt5 import QtCore
 
 from openlp.core.common.i18n import translate
 from openlp.core.common.mixins import RegistryProperties
+from openlp.core.common.registry import Registry
 from openlp.core.lib import ItemCapabilities
 from openlp.core.lib.serviceitem import ServiceItem
 
@@ -147,10 +148,29 @@ def set_countdown(item, countdown):
         item.icon = qta.icon('mdi.timer-outline')
 
 
-def fill_item(item, countdown):
+def use_own_theme(item):
+    """
+    Have OpenLP use the theme that was chosen for a countdown. For other items with text it only does so when the theme
+    level in the settings is "Song". Without a theme, or with one that this computer does not have, a countdown gets the
+    same theme as they do.
+    """
+    themes = Registry().get('theme_manager').get_theme_names()
+    if item.theme in themes and not item.is_capable(ItemCapabilities.ProvidesOwnTheme):
+        item.add_capability(ItemCapabilities.ProvidesOwnTheme)
+    elif item.theme not in themes and item.is_capable(ItemCapabilities.ProvidesOwnTheme):
+        item.remove_capability(ItemCapabilities.ProvidesOwnTheme)
+
+
+def fill_item(item, countdown, theme=None):
     """
     Have an item show a countdown. It stays the same item, also for the live copy of it.
+
+    :param item: The ``ServiceItem``.
+    :param countdown: The ``Countdown``.
+    :param theme: The name of a theme, or None for the one that other items get.
     """
+    item.theme = theme
+    use_own_theme(item)
     identifier = item.unique_identifier
     item.title = countdown.title()
     item.slides = []
@@ -162,14 +182,16 @@ def fill_item(item, countdown):
     set_countdown(item, countdown)
 
 
-def make_item(countdown):
+def make_item(countdown, theme=None):
     """
+    :param countdown: The ``Countdown``.
+    :param theme: The name of its theme, or None.
     :return: A ``ServiceItem`` for a countdown. Without this plugin, it is a custom slide.
     """
     item = ServiceItem()
     item.name = 'custom'
     item.add_capability(ItemCapabilities.CanPreview)
-    fill_item(item, countdown)
+    fill_item(item, countdown, theme)
     return item
 
 

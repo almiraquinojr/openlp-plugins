@@ -25,7 +25,7 @@ from datetime import datetime
 
 from PyQt5 import QtCore, QtWidgets
 
-from openlp.core.common.i18n import translate
+from openlp.core.common.i18n import UiStrings, translate
 from openlp.core.lib.ui import create_button_box
 
 from .clock import propose_time
@@ -36,12 +36,14 @@ DEFAULT_SECONDS = 5 * 60
 
 class CountdownDialog(QtWidgets.QDialog):
     """
-    Lets the user choose the text and the time.
+    Lets the user choose the text, the time and the theme.
     """
-    def __init__(self, parent, countdown=None):
+    def __init__(self, parent, themes, countdown=None, theme=None):
         """
         :param parent: The parent window.
+        :param themes: The names of all themes.
         :param countdown: The ``Countdown`` to change, or None for a new one.
+        :param theme: The name of its theme, or None.
         """
         super().__init__(parent, QtCore.Qt.WindowSystemMenuHint | QtCore.Qt.WindowTitleHint |
                          QtCore.Qt.WindowCloseButtonHint)
@@ -66,6 +68,13 @@ class CountdownDialog(QtWidgets.QDialog):
         self.seconds_spin_box.setRange(0, 59)
         self.seconds_spin_box.setSuffix(translate('ServiceAutomationPlugin', ' s'))
         self.seconds_spin_box.setValue(seconds)
+        self.theme_combo_box = QtWidgets.QComboBox(self)
+        self.theme_combo_box.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.theme_combo_box.addItem(UiStrings().Default, None)
+        # Also one that this computer does not have, so that it is kept
+        for name in [*themes, *([theme] if theme and theme not in themes else [])]:
+            self.theme_combo_box.addItem(name, name)
+        self.theme_combo_box.setCurrentIndex(max(self.theme_combo_box.findData(theme), 0) if theme else 0)
         layout = QtWidgets.QGridLayout(self)
         layout.addWidget(QtWidgets.QLabel(translate('ServiceAutomationPlugin', 'Text above the time:'), self), 0, 0)
         layout.addWidget(self.text_edit, 0, 1, 1, 3)
@@ -74,10 +83,12 @@ class CountdownDialog(QtWidgets.QDialog):
         layout.addWidget(self.for_button, 2, 0)
         layout.addWidget(self.minutes_spin_box, 2, 1)
         layout.addWidget(self.seconds_spin_box, 2, 2)
+        layout.addWidget(QtWidgets.QLabel(translate('ServiceAutomationPlugin', 'Theme:'), self), 3, 0)
+        layout.addWidget(self.theme_combo_box, 3, 1, 1, 3)
         layout.setColumnStretch(3, 1)
-        layout.setRowStretch(3, 1)
+        layout.setRowStretch(4, 1)
         self.button_box = create_button_box(self, 'button_box', ['cancel', 'ok'])
-        layout.addWidget(self.button_box, 4, 0, 1, 4)
+        layout.addWidget(self.button_box, 5, 0, 1, 4)
         self.until_button.toggled.connect(self.on_kind_changed)
         for spin_box in (self.minutes_spin_box, self.seconds_spin_box):
             spin_box.valueChanged.connect(self.on_kind_changed)
@@ -93,6 +104,12 @@ class CountdownDialog(QtWidgets.QDialog):
 
     def duration(self):
         return self.minutes_spin_box.value() * 60 + self.seconds_spin_box.value()
+
+    def theme(self):
+        """
+        :return: The name of the chosen theme, or None.
+        """
+        return self.theme_combo_box.currentData()
 
     def countdown(self):
         """

@@ -132,7 +132,7 @@ Name: "custom"; Description: "Custom"; Flags: iscustom
 
 [Components]
 Name: "songselect"; Description: "SongSelect in Your Browser {#SongSelectVersion} - import songs from CCLI SongSelect"; Types: custom
-Name: "interactiveeditor"; Description: "Interactive Song Editor {#EditorVersion} - edit lyrics next to their slides"; Types: custom
+Name: "interactiveeditor"; Description: "Interactive Editor {#EditorVersion} - edit songs and custom slides next to how they look"; Types: custom
 Name: "songsync"; Description: "SongSync {#SongSyncVersion} - keep songs the same on several computers"; Types: custom
 Name: "wpsoffice"; Description: "WPS Office {#WpsOfficeVersion} - show presentations with WPS Office"; Types: custom
 Name: "tweaks"; Description: "Tweaks {#TweaksVersion} - small corrections of OpenLP, to choose from"; Types: custom
@@ -535,7 +535,7 @@ end;
 procedure NameNewerVersions(var Text: String);
 begin
   NameNewerVersion('songselect', 'SongSelect in Your Browser', Text);
-  NameNewerVersion('interactiveeditor', 'Interactive Song Editor', Text);
+  NameNewerVersion('interactiveeditor', 'Interactive Editor', Text);
   NameNewerVersion('songsync', 'SongSync', Text);
   NameNewerVersion('wpsoffice', 'WPS Office', Text);
   NameNewerVersion('tweaks', 'Tweaks', Text);
@@ -579,14 +579,14 @@ begin
   Result := MemoComponentsInfo;
   NameNewerVersions(Result);
   Removed := RemovedPlugin('songselect', 'SongSelect in Your Browser') +
-             RemovedPlugin('interactiveeditor', 'Interactive Song Editor') +
+             RemovedPlugin('interactiveeditor', 'Interactive Editor') +
              RemovedPlugin('songsync', 'SongSync') +
              RemovedPlugin('wpsoffice', 'WPS Office') +
              RemovedPlugin('tweaks', 'Tweaks');
   if Removed <> '' then
     Result := Result + NewLine + NewLine + 'Will be removed:' + NewLine + Removed;
   Kept := KeptPlugin('songselect', 'SongSelect in Your Browser') +
-          KeptPlugin('interactiveeditor', 'Interactive Song Editor') +
+          KeptPlugin('interactiveeditor', 'Interactive Editor') +
           KeptPlugin('songsync', 'SongSync') +
           KeptPlugin('wpsoffice', 'WPS Office') +
           KeptPlugin('tweaks', 'Tweaks');
@@ -637,7 +637,7 @@ begin
   if WizardIsComponentSelected('songselect') then
     Text := Text + #13#10 + #13#10 + 'SongSelect: choose File > Import > CCLI SongSelect.';
   if WizardIsComponentSelected('interactiveeditor') then
-    Text := Text + #13#10 + #13#10 + 'Interactive Song Editor: edit a song, and choose Interactive at the right of the tabs.';
+    Text := Text + #13#10 + #13#10 + 'Interactive Editor: edit a song or custom slides, and choose Interactive at the top right.';
   if WizardIsComponentSelected('songsync') then
     Text := Text + #13#10 + #13#10 + 'SongSync, the first time: set it to Active in Settings > Manage Plugins, then ' +
       'enter the server in Settings > Configure OpenLP > SongSync.';

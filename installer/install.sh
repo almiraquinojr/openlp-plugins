@@ -51,7 +51,7 @@ die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 title_of() {
     case $1 in
         songselect) echo 'SongSelect in Your Browser' ;;
-        interactiveeditor) echo 'Interactive Song Editor' ;;
+        interactiveeditor) echo 'Interactive Editor' ;;
         songsync) echo 'SongSync' ;;
         tweaks) echo 'Tweaks' ;;
         "$UPDATER") echo 'Plugin Updates' ;;
@@ -61,7 +61,7 @@ title_of() {
 summary_of() {
     case $1 in
         songselect) echo 'import songs from CCLI SongSelect' ;;
-        interactiveeditor) echo 'edit lyrics next to their slides' ;;
+        interactiveeditor) echo 'edit songs and custom slides next to how they look' ;;
         songsync) echo 'keep songs the same on several computers' ;;
         tweaks) echo 'small corrections of OpenLP, to choose from' ;;
     esac
@@ -561,7 +561,7 @@ show_next_steps() {
     say 'Start OpenLP to use the plugins. It will tell you when there are updates.'
     if contains "$chosen" songselect; then say '- SongSelect: choose File > Import > CCLI SongSelect.'; fi
     if contains "$chosen" interactiveeditor; then
-        say '- Interactive Song Editor: edit a song, and choose Interactive at the right of the tabs.'
+        say '- Interactive Editor: edit a song or custom slides, and choose Interactive at the top right.'
     fi
     if contains "$chosen" songsync; then
         say '- SongSync, the first time: set it to Active in Settings > Manage Plugins, then enter the server in'

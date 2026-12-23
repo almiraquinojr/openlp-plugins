@@ -19,6 +19,6 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>. #
 ##########################################################################
 """
-Interactive Song Editor: a community plugin that adds an interactive mode, with a live slide preview, to OpenLP's
-song editor.
+Interactive Editor: a community plugin that adds an interactive mode, with a live slide preview, to OpenLP's editors of
+songs and custom slides.
 """

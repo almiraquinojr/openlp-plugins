@@ -104,7 +104,8 @@ jobs:
           python-version: '3.11'
 
       - name: Install PyQt5
-        run: python3 -m pip install PyQt5
+        # As in requirements-dev.txt: 5.15.12 sometimes crashes or hangs when it looks up where its settings are
+        run: python3 -m pip install 'PyQt5<5.15.12'
 
       - name: Test the installer
         env:

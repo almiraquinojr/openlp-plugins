@@ -27,11 +27,12 @@ import pytest
 from PyQt5 import QtCore, QtWidgets
 
 from interactiveeditor.lib.editsongform import InteractiveEditSongForm
-from interactiveeditor.lib.interactiveeditor import TEXT_SIZES
+from interactiveeditor.lib.slideeditor import TEXT_SIZES
 from openlp.core.common.registry import Registry
 from openlp.core.lib.theme import Theme
 
 ERROR_BOX = 'interactiveeditor.lib.editsongform.critical_error_message_box'
+MODE_ERROR_BOX = 'interactiveeditor.lib.editorform.critical_error_message_box'
 
 
 @pytest.fixture
@@ -88,7 +89,7 @@ def test_verses_the_editor_would_change_stay_in_classic_mode(form):
     """A verse label the editor cannot show keeps the form in classic mode, with the lyrics untouched"""
     verses = [('v1', 'One'), ('v1a', 'Two')]
     _set_verses(form, verses)
-    with patch(ERROR_BOX) as mocked_error:
+    with patch(MODE_ERROR_BOX) as mocked_error:
         form.on_mode_toggle()
     mocked_error.assert_called_once()
     assert not form.is_interactive and form.classic_mode_button.isChecked()
@@ -98,10 +99,10 @@ def test_verses_the_editor_would_change_stay_in_classic_mode(form):
 def test_tools_are_on_the_interactive_lyrics_box(form):
     """The editing tools belong to the interactive editor, so they only show in interactive mode"""
     form.show()
-    assert not form.lyrics_toolbar.isVisible()
+    assert not form.editor_toolbar.isVisible()
     form.on_mode_toggle()
     QtWidgets.QApplication.processEvents()
-    toolbar, text_edit = form.lyrics_toolbar, form.interactive_editor.text_edit
+    toolbar, text_edit = form.editor_toolbar, form.interactive_editor.text_edit
     assert toolbar.isVisible() and toolbar.parent() is text_edit.parent()
     assert toolbar.geometry().bottom() < text_edit.geometry().top()
 
@@ -112,9 +113,9 @@ def test_lyrics_and_preview_panels_line_up(form):
     form.on_mode_toggle()
     QtWidgets.QApplication.processEvents()
     editor = form.interactive_editor
-    tops = [frame.mapTo(form, frame.rect().topLeft()).y() for frame in (editor.lyrics_container, editor.preview_frame)]
+    tops = [frame.mapTo(form, frame.rect().topLeft()).y() for frame in (editor.text_container, editor.preview_frame)]
     assert tops[0] == tops[1]
-    assert editor.lyrics_container.frameShape() == editor.preview_frame.frameShape()
+    assert editor.text_container.frameShape() == editor.preview_frame.frameShape()
 
 
 def test_mode_switch_fits_in_the_tab_bar(form):
@@ -143,7 +144,7 @@ def test_mode_switch_buttons(form):
 def test_refused_switch_click_shows_the_mode_in_use(form):
     """When the lyrics cannot be shown in the interactive editor, the switch goes back to the verse list"""
     _set_verses(form, [('v1a', 'One')])
-    with patch(ERROR_BOX):
+    with patch(MODE_ERROR_BOX):
         form.interactive_mode_button.click()
     assert not form.is_interactive
     assert form.classic_mode_button.isChecked() and not form.interactive_mode_button.isChecked()
@@ -188,7 +189,7 @@ def test_new_song_starts_with_a_verse(form):
     assert form.verse_order_edit.placeholderText() == 'V1'
     text_edit.textCursor().insertText('First line')
     form.interactive_editor.refresh_slides()
-    assert [(slide.verse_def, slide.text) for slide in form.interactive_editor._slides] == [('v1', 'First line')]
+    assert [(slide.label, slide.text) for slide in form.interactive_editor._slides] == [('v1', 'First line')]
 
 
 def test_song_with_lyrics_gets_no_extra_verse(form):
@@ -285,7 +286,7 @@ def test_slide_gets_the_room(form, qtbot):
     form.resize(1100, 760)
     editor = form.interactive_editor
     qtbot.waitUntil(lambda: editor.width() > 1000)
-    lyrics, preview = editor.lyrics_container, editor.preview_frame
+    lyrics, preview = editor.text_container, editor.preview_frame
     assert lyrics.width() / editor.width() == pytest.approx(0.4, abs=0.01)
     assert preview.width() / editor.width() == pytest.approx(0.6, abs=0.01)
     assert preview.height() > editor.height() * 0.6

@@ -19,24 +19,25 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>. #
 ##########################################################################
 """
-Tests for installing the interactive song editor into OpenLP.
+Tests for installing the interactive editors into OpenLP.
 """
 from unittest.mock import patch
 
 import pytest
 
 from interactiveeditor import interactiveeditorplugin
-from interactiveeditor.interactiveeditorplugin import InteractiveEditorPlugin, install_song_editor, is_supported
+from interactiveeditor.interactiveeditorplugin import InteractiveEditorPlugin, install_editors, is_supported
 from openlp.core.lib.plugin import PluginStatus
+from openlp.plugins.custom.lib import mediaitem as custom_mediaitem
 from openlp.plugins.songs.lib import mediaitem
 
 
 @pytest.fixture
 def original_form():
-    """OpenLP's own song form, put back after the test"""
-    original = mediaitem.EditSongForm
+    """OpenLP's own song form. It and the custom slides form are put back after the test"""
+    original, original_custom = mediaitem.EditSongForm, custom_mediaitem.EditCustomForm
     yield original
-    mediaitem.EditSongForm = original
+    mediaitem.EditSongForm, custom_mediaitem.EditCustomForm = original, original_custom
 
 
 def _version(version):
@@ -50,14 +51,15 @@ def test_is_supported(version, supported):
     assert is_supported(version) is supported
 
 
-def test_plugin_replaces_the_song_form(settings, state, original_form):
-    """On a supported version the Songs plugin will create the interactive form, and the plugin is active"""
+def test_plugin_replaces_the_forms(settings, state, original_form):
+    """On a supported version OpenLP will create the interactive forms, and the plugin is active"""
     with _version('3.1.7'):
         plugin = InteractiveEditorPlugin()
     assert mediaitem.EditSongForm.__name__ == 'InteractiveEditSongForm'
     assert issubclass(mediaitem.EditSongForm, original_form)
+    assert custom_mediaitem.EditCustomForm.__name__ == 'InteractiveEditCustomForm'
     assert plugin.status == PluginStatus.Active
-    assert plugin.about() and plugin.name_strings['singular'] == 'Interactive Song Editor'
+    assert plugin.about() and plugin.name_strings['singular'] == 'Interactive Editor'
 
 
 def test_unsupported_version(settings, state, original_form):
@@ -68,10 +70,20 @@ def test_unsupported_version(settings, state, original_form):
     assert plugin.status == PluginStatus.Disabled
 
 
-def test_already_replaced_form(original_form):
-    """A form another plugin put in place is not replaced"""
+def test_already_replaced_form(settings, state, original_form):
+    """A form another plugin put in place is not replaced, and the other one still is"""
     other = type('OtherForm', (original_form,), {})
     mediaitem.EditSongForm = other
     with _version('3.1.7'):
-        assert install_song_editor() is False
+        plugin = InteractiveEditorPlugin()
     assert mediaitem.EditSongForm is other
+    assert custom_mediaitem.EditCustomForm.__name__ == 'InteractiveEditCustomForm'
+    assert plugin.status == PluginStatus.Active
+
+
+def test_failing_import(original_form):
+    """An error while installing leaves OpenLP's own forms"""
+    original_custom = custom_mediaitem.EditCustomForm
+    with _version('3.1.7'), patch.object(interactiveeditorplugin.importlib, 'import_module', side_effect=ImportError):
+        assert install_editors() is False
+    assert mediaitem.EditSongForm is original_form and custom_mediaitem.EditCustomForm is original_custom

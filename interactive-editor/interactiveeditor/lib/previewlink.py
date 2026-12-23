@@ -19,7 +19,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>. #
 ##########################################################################
 """
-Shows a song in OpenLP's Preview panel as it is being edited.
+Shows a song or custom slides in OpenLP's Preview panel as they are being edited.
 """
 import copy
 import logging
@@ -33,14 +33,14 @@ FORCED_SPLIT = '[--}{--]'
 
 class PreviewLink:
     """
-    Updates the Preview panel with unsaved edits, and puts the song back as it was when the edit is cancelled.
+    Updates the Preview panel with unsaved edits, and puts it back as it was when the edit is cancelled.
 
     The edits go on a copy of the panel's service item. The original shares its slides with the service manager, so
-    changing it would put unsaved lyrics in the service. Only the Preview panel is ever changed, never Live.
+    changing it would put unsaved text in the service. Only the Preview panel is ever changed, never Live.
     """
     def __init__(self, controller):
         """
-        :param controller: The PreviewController, showing the song being edited
+        :param controller: The PreviewController, showing the item being edited
         """
         if controller.is_live:
             raise ValueError('Unsaved edits must not reach the Live controller')
@@ -51,32 +51,32 @@ class PreviewLink:
         self.shown = None
         self.finished = False
 
-    def update(self, verses, theme_name, slide_index=0):
+    def _add_slides(self, item, content):
         """
-        Show the lyrics as they are now.
+        Add the slides of the edited text to a service item without slides.
+        """
+        raise NotImplementedError
 
-        :param verses: A list of (verse_def, verse_text) tuples
-        :param theme_name: The name of the song's theme
+    def update(self, content, theme_name, slide_index=0):
+        """
+        Show the text as it is now.
+
+        :param content: The content of the interactive editor
+        :param theme_name: The name of the item's theme
         :param slide_index: The slide to select
         """
         if self.finished:
             return
-        # (By identity: service items compare equal when they are the same song)
+        # (By identity: service items compare equal when they are the same item)
         if self.controller.service_item is not (self.edited or self.original):
             # Something else was sent to Preview meanwhile (Save & Preview does that): leave it there from now on
             self.finished = True
             return
-        content = (list(verses), theme_name)
-        if content != self.shown:
+        to_show = (list(content), theme_name)
+        if to_show != self.shown:
             item = copy.copy(self.original)
             item.slides = []
-            uppercase = item.settings.value('songs/uppercase songs')
-            for verse_def, verse_text in verses:
-                label = '{tag}{num}'.format(tag=VerseType.translated_tag(verse_def[0]).upper(), num=verse_def[1:])
-                for text in verse_text.split(FORCED_SPLIT):
-                    text = text.strip()
-                    if text:
-                        item.add_from_text('{uc}' + text + '{/uc}' if uppercase else text, label)
+            self._add_slides(item, content)
             if theme_name:
                 item.theme = theme_name
             item.render_text_items()
@@ -87,7 +87,7 @@ class PreviewLink:
                 return
             self._show(item, slide_index)
             self.edited = item
-            self.shown = content
+            self.shown = to_show
         elif slide_index != self.controller.preview_widget.current_slide_number():
             self._select(slide_index)
 
@@ -95,7 +95,7 @@ class PreviewLink:
         """
         Stop updating the Preview panel.
 
-        :param restore: Put back the song as it was before the edits, unless something else was sent to Preview
+        :param restore: Put back the item as it was before the edits, unless something else was sent to Preview
         """
         if self.finished:
             return
@@ -119,3 +119,26 @@ class PreviewLink:
         if 0 <= slide_index < self.controller.preview_widget.slide_count():
             self.controller.preview_widget.change_slide(slide_index)
             self.controller.preview_display.go_to_slide(slide_index)
+
+
+class SongPreviewLink(PreviewLink):
+    """
+    Shows a song. The content is a list of (verse_def, verse_text) tuples.
+    """
+    def _add_slides(self, item, content):
+        uppercase = item.settings.value('songs/uppercase songs')
+        for verse_def, verse_text in content:
+            label = '{tag}{num}'.format(tag=VerseType.translated_tag(verse_def[0]).upper(), num=verse_def[1:])
+            for text in verse_text.split(FORCED_SPLIT):
+                text = text.strip()
+                if text:
+                    item.add_from_text('{uc}' + text + '{/uc}' if uppercase else text, label)
+
+
+class CustomPreviewLink(PreviewLink):
+    """
+    Shows custom slides. The content is a list with the text of each slide.
+    """
+    def _add_slides(self, item, content):
+        for text in content:
+            item.add_from_text(text)

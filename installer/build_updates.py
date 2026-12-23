@@ -15,7 +15,7 @@ from release_info import PLUGIN_FILES, read_version
 REPO = Path(__file__).resolve().parents[1]
 TITLES = {
     'songselect': 'SongSelect in Your Browser',
-    'interactiveeditor': 'Interactive Song Editor',
+    'interactiveeditor': 'Interactive Editor',
     'songsync': 'SongSync',
     'wpsoffice': 'WPS Office',
     'tweaks': 'Tweaks',

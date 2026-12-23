@@ -24,44 +24,24 @@ OpenLP's song editor with an interactive mode: all lyrics as text on the left, t
 import logging
 import re
 
-from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5 import QtCore, QtWidgets
 
 from openlp.core.common.i18n import translate
-from openlp.core.common.registry import Registry
 from openlp.core.lib.ui import critical_error_message_box
-from openlp.core.ui.icons import UiIcons
-from openlp.core.widgets.toolbar import OpenLPToolbar
 from openlp.plugins.songs.forms.editsongform import EditSongForm
 from openlp.plugins.songs.lib import VerseType
 
+from .editorform import InteractiveModeMixin
 from .icons import editor_icon
-from .interactiveeditor import TEXT_SIZES, InteractiveEditorWidget
+from .interactiveeditor import InteractiveEditorWidget
 from .lyricsformatting import TAG_TOKEN
-from .previewlink import PreviewLink
+from .previewlink import SongPreviewLink
 
 log = logging.getLogger(__name__)
 
-# The song editor's size the first time interactive mode is used (later, the last size used is restored)
-INTERACTIVE_EDITOR_WIDTH = 1100
-INTERACTIVE_EDITOR_HEIGHT = 760
-CLASSIC, INTERACTIVE = 0, 1
 # The space left above and below the mode switch in the tab bar, together
 MODE_SWITCH_MARGIN = 4
-MODE_SWITCH_STYLE = 'QToolButton {{ border: 1px solid {border}; padding: 0 10px; }}' \
-    'QToolButton:hover {{ background-color: {hover}; }}' \
-    'QToolButton:checked {{ background-color: palette(highlight); color: palette(highlighted-text); }}'
 SPLITS = re.compile(r'\[--}{--\]|\[---\]')
-
-
-def _blend(palette, amount):
-    """
-    The window colour moved towards the text colour, which shows on both light and dark palettes.
-
-    :param float amount: 0 for the window colour, 1 for the text colour
-    """
-    window, text = palette.color(palette.Window), palette.color(palette.WindowText)
-    return '#' + ''.join('{:02x}'.format(round(w + (t - w) * amount))
-                         for w, t in zip(window.getRgb()[:3], text.getRgb()[:3]))
 
 
 def _content(verses):
@@ -72,26 +52,20 @@ def _content(verses):
     return [(verse_def, ''.join(TAG_TOKEN.sub('', SPLITS.sub('', text)).split())) for verse_def, text in verses]
 
 
-class InteractiveEditSongForm(EditSongForm):
+class InteractiveEditSongForm(InteractiveModeMixin, EditSongForm):
     """
     The song editor, with a switch that changes the lyrics between OpenLP's verse list and the interactive editor.
-    The verse list stays the form's data: the interactive lyrics are written back to it before they are used.
     """
-    # False until the interactive mode is built, and for good if that fails: the form is then OpenLP's own
-    has_interactive_mode = False
+    mode_setting = 'interactive_editor/interactive mode'
+    geometry_setting = 'interactive_editor/geometry'
+    split_setting = 'interactive_editor/lyrics split'
 
     def __init__(self, media_item, parent, manager):
         super().__init__(media_item, parent, manager)
-        self._preview_link = None
-        self._classic_size = None
         # The warning line shows the verse order warning and, in interactive mode, slides that overflow the screen
         self._verse_order_warning = ''
         self._overflow_labels = []
-        try:
-            self._setup_interactive_mode()
-            self.has_interactive_mode = True
-        except Exception:
-            log.exception('Could not set up the interactive song editor')
+        self._build_interactive_mode()
 
     # ---- User interface ------------------------------------------------------------------------------------------
 
@@ -101,12 +75,19 @@ class InteractiveEditSongForm(EditSongForm):
         """
         self._retranslate_interactive_mode()
         self.interactive_editor = InteractiveEditorWidget(self)
-        self._create_mode_switch()
+        self._create_mode_switch(
+            self.song_tab_widget, translate('InteractiveEditorPlugin', 'Verse list'),
+            translate('InteractiveEditorPlugin', 'Edit the lyrics verse by verse'),
+            translate('InteractiveEditorPlugin', 'Edit all lyrics as text with a preview of each slide'))
+        self.mode_switch.layout().setContentsMargins(0, 0, 0, MODE_SWITCH_MARGIN // 2)
+        # At the right end of the tab bar
+        self.song_tab_widget.setCornerWidget(self.mode_switch, QtCore.Qt.Corner.TopRightCorner)
+        self.song_tab_widget.currentChanged.connect(self._update_mode_switch)
         self._create_toolbar()
         # The verse list and its buttons become the first page of a stack, and the interactive editor the second
         layout = self.lyrics_tab_layout
-        self.lyrics_mode_stack = QtWidgets.QStackedWidget(self.lyrics_tab)
-        self.lyrics_mode_stack.setObjectName('lyrics_mode_stack')
+        self.mode_stack = QtWidgets.QStackedWidget(self.lyrics_tab)
+        self.mode_stack.setObjectName('lyrics_mode_stack')
         self.classic_mode_widget = QtWidgets.QWidget()
         classic_layout = QtWidgets.QHBoxLayout(self.classic_mode_widget)
         classic_layout.setContentsMargins(0, 0, 0, 0)
@@ -115,11 +96,11 @@ class InteractiveEditSongForm(EditSongForm):
         layout.removeItem(self.verse_buttons_layout)
         self.verse_buttons_layout.setParent(None)
         classic_layout.addLayout(self.verse_buttons_layout)
-        self.lyrics_mode_stack.addWidget(self.classic_mode_widget)
-        self.lyrics_mode_stack.addWidget(self.interactive_editor)
+        self.mode_stack.addWidget(self.classic_mode_widget)
+        self.mode_stack.addWidget(self.interactive_editor)
         layout.removeWidget(self.verse_order_label)
         layout.removeWidget(self.verse_order_edit)
-        layout.addWidget(self.lyrics_mode_stack, 3, 0, 1, 3)
+        layout.addWidget(self.mode_stack, 3, 0, 1, 3)
         layout.addWidget(self.verse_order_label, 4, 0)
         layout.addWidget(self.verse_order_edit, 4, 1, 1, 2)
         # The stack spans all columns, which would otherwise widen the one with the labels
@@ -129,128 +110,26 @@ class InteractiveEditSongForm(EditSongForm):
         self.interactive_editor.slidesChanged.connect(self.on_interactive_sections_changed)
         self.theme_combo_box.currentTextChanged.connect(self._on_theme_changed)
 
-    def _create_mode_switch(self):
-        """
-        The "Verse list | Interactive" switch, at the right end of the tab bar.
-        """
-        self.mode_switch = QtWidgets.QWidget(self.song_tab_widget)
-        self.mode_switch.setObjectName('lyrics_mode_switch')
-        palette = self.palette()
-        self.mode_switch.setStyleSheet(MODE_SWITCH_STYLE.format(border=_blend(palette, .35),
-                                                                hover=_blend(palette, .12)))
-        layout = QtWidgets.QHBoxLayout(self.mode_switch)
-        layout.setContentsMargins(0, 0, 0, MODE_SWITCH_MARGIN // 2)
-        layout.setSpacing(0)
-        self.mode_button_group = QtWidgets.QButtonGroup(self.mode_switch)
-        self.classic_mode_button = self._add_mode_button(
-            CLASSIC, translate('InteractiveEditorPlugin', 'Verse list'),
-            translate('InteractiveEditorPlugin', 'Edit the lyrics verse by verse'))
-        self.interactive_mode_button = self._add_mode_button(
-            INTERACTIVE, translate('InteractiveEditorPlugin', 'Interactive'),
-            translate('InteractiveEditorPlugin', 'Edit all lyrics as text with a preview of each slide'))
-        self.classic_mode_button.setChecked(True)
-        self.song_tab_widget.setCornerWidget(self.mode_switch, QtCore.Qt.Corner.TopRightCorner)
-        self.song_tab_widget.currentChanged.connect(self._update_mode_switch)
-
-    def _add_mode_button(self, mode, text, tooltip):
-        button = QtWidgets.QToolButton(self.mode_switch)
-        button.setText(text)
-        button.setToolTip(tooltip)
-        button.setCheckable(True)
-        button.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
-        button.clicked.connect(lambda: self._on_mode_clicked(mode))
-        self.mode_button_group.addButton(button, mode)
-        self.mode_switch.layout().addWidget(button)
-        return button
-
-    def _on_mode_clicked(self, mode):
-        if mode != self.lyrics_mode_stack.currentIndex():
-            self.on_mode_toggle()
-
     def _update_mode_switch(self):
         """
         Show the mode in use on the switch, and the switch only where it does something: with the lyrics.
         """
-        self.mode_button_group.button(self.lyrics_mode_stack.currentIndex()).setChecked(True)
+        super()._update_mode_switch()
         # The tab bar cuts off anything higher than itself, and its height depends on the style and font in use
         height = self.song_tab_widget.tabBar().sizeHint().height() - MODE_SWITCH_MARGIN
         for button in self.mode_button_group.buttons():
             button.setFixedHeight(height)
-        self.mode_switch.setVisible(self.is_plugin_active() and
-                                    self.song_tab_widget.currentWidget() is self.lyrics_tab)
+        if self.song_tab_widget.currentWidget() is not self.lyrics_tab:
+            self.mode_switch.hide()
 
-    def _create_toolbar(self):
-        """
-        The editing tools, on top of the interactive editor's text box.
-        """
-        editor = self.interactive_editor
-        toolbar = self.lyrics_toolbar = OpenLPToolbar(self)
-        toolbar.setObjectName('song_editor_toolbar')
+    def _add_structure_tools(self, toolbar):
         self.insert_section_button = self._add_menu_button(
             'insertSection', editor_icon('insert_section'), translate('InteractiveEditorPlugin', 'Insert section'),
-            editor.create_section_menu)
+            self.interactive_editor.create_section_menu)
         toolbar.add_toolbar_action(
             'splitSlide', icon=editor_icon('split_slide'),
             tooltip=translate('InteractiveEditorPlugin', 'Split slide (Ctrl+Enter)'),
-            triggers=lambda: editor.insert_slide_split())
-        toolbar.add_toolbar_action(
-            'optionalSplit', icon=editor_icon('optional_split'),
-            tooltip=translate('InteractiveEditorPlugin', 'Optional split: only split here if the text does not fit '
-                              '(Ctrl+Shift+Enter)'),
-            triggers=lambda: editor.insert_optional_split())
-        toolbar.addSeparator()
-        toolbar.add_toolbar_action(
-            'bold', icon=UiIcons().bold, tooltip=translate('InteractiveEditorPlugin', 'Bold'),
-            triggers=lambda: editor.toggle_formatting('st'))
-        toolbar.add_toolbar_action(
-            'italic', icon=UiIcons().italic, tooltip=translate('InteractiveEditorPlugin', 'Italic'),
-            triggers=lambda: editor.toggle_formatting('it'))
-        self.formatting_tags_button = self._add_menu_button(
-            'formattingTags', editor_icon('formatting_tags'), translate('InteractiveEditorPlugin', 'Formatting tags'),
-            editor.create_formatting_menu)
-        toolbar.addSeparator()
-        # (Ctrl+= is Ctrl++ without Shift)
-        self.text_smaller_action = self._add_text_size_action(
-            'textSmaller', editor_icon('text_smaller'),
-            translate('InteractiveEditorPlugin', 'Smaller text in the editor (Ctrl+-)'), -1, ['Ctrl+-'])
-        self.text_larger_action = self._add_text_size_action(
-            'textLarger', editor_icon('text_larger'),
-            translate('InteractiveEditorPlugin', 'Larger text in the editor (Ctrl++)'), 1, ['Ctrl++', 'Ctrl+='])
-        editor.set_toolbar(toolbar)
-        self._set_text_size(self.settings.value('interactive_editor/text size'))
-
-    def _add_text_size_action(self, name, icon, tooltip, step, shortcuts):
-        action = self.lyrics_toolbar.add_toolbar_action(name, icon=icon, tooltip=tooltip,
-                                                        triggers=lambda: self.on_text_size_step(step))
-        action.setShortcuts([QtGui.QKeySequence(shortcut) for shortcut in shortcuts])
-        action.setShortcutContext(QtCore.Qt.ShortcutContext.WidgetShortcut)
-        # The shortcuts work while typing in the lyrics
-        self.interactive_editor.text_edit.addAction(action)
-        return action
-
-    def on_text_size_step(self, step):
-        """
-        Make the lyrics' text one size larger (1) or smaller (-1), and remember it.
-        """
-        index = TEXT_SIZES.index(self.interactive_editor.text_edit.text_size) + step
-        self._set_text_size(TEXT_SIZES[max(0, min(index, len(TEXT_SIZES) - 1))])
-        self.settings.setValue('interactive_editor/text size', self.interactive_editor.text_edit.text_size)
-
-    def _set_text_size(self, percent):
-        text_edit = self.interactive_editor.text_edit
-        text_edit.set_text_size(percent)
-        self.text_smaller_action.setEnabled(text_edit.text_size > TEXT_SIZES[0])
-        self.text_larger_action.setEnabled(text_edit.text_size < TEXT_SIZES[-1])
-
-    def _add_menu_button(self, name, icon, tooltip, create_menu):
-        button = QtWidgets.QToolButton(self.lyrics_toolbar)
-        button.setObjectName(name)
-        button.setIcon(icon)
-        button.setToolTip(tooltip)
-        button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
-        button.setMenu(create_menu(button))
-        self.lyrics_toolbar.add_toolbar_widget(button)
-        return button
+            triggers=lambda: self.interactive_editor.insert_slide_split())
 
     def _retranslate_interactive_mode(self):
         self.unknown_verses_in_order_warning = \
@@ -259,39 +138,11 @@ class InteractiveEditSongForm(EditSongForm):
         self.slide_overflow_warning = \
             translate('InteractiveEditorPlugin', '<strong>Warning:</strong> Too long for one slide, will be split '
                       'automatically: {verses}.')
+        self.not_editable_message = \
+            translate('InteractiveEditorPlugin', 'This song has verses the interactive editor cannot show without '
+                      'changing them. Please edit it in the verse list.')
 
     # ---- Switching modes -----------------------------------------------------------------------------------------
-
-    @staticmethod
-    def is_plugin_active():
-        """
-        Whether the plugin is active in Settings > Manage Plugins. When it is not, the form is OpenLP's own.
-        """
-        plugin = Registry().get('interactive_editor_plugin')
-        return bool(plugin and plugin.is_active())
-
-    @property
-    def is_interactive(self):
-        return self.has_interactive_mode and self.lyrics_mode_stack.currentIndex() == INTERACTIVE
-
-    def on_mode_toggle(self):
-        """
-        Switch between the verse list and the interactive editor, and remember the choice.
-        """
-        if self.is_interactive:
-            if self._reject_unlabelled_text():
-                self._update_mode_switch()
-                return
-            self._sync_interactive_to_classic()
-            self._leave_interactive_mode()
-        elif not self._enter_interactive_mode():
-            self._update_mode_switch()
-            critical_error_message_box(message=translate(
-                'InteractiveEditorPlugin', 'This song has verses the interactive editor cannot show without changing '
-                'them. Please edit it in the verse list.'))
-            return
-        self.on_interactive_sections_changed()
-        self.settings.setValue('interactive_editor/interactive mode', self.is_interactive)
 
     def _enter_interactive_mode(self):
         """
@@ -306,82 +157,22 @@ class InteractiveEditSongForm(EditSongForm):
             return False
         if not verses:
             self.interactive_editor.start_first_verse()
-        self.interactive_editor.set_theme(self.theme_combo_box.currentText())
-        self.lyrics_mode_stack.setCurrentIndex(INTERACTIVE)
-        self._update_mode_switch()
-        self._enter_interactive_size()
-        self.interactive_editor.setup_preview()
+        self._show_interactive_editor(self.theme_combo_box.currentText())
         if not verses:
             # Ready to type the first verse. (Only now, as a widget that is not shown yet cannot take the focus)
             self.interactive_editor.text_edit.setFocus()
         return True
 
     def _leave_interactive_mode(self):
-        """
-        Go back to the verse list, as it is.
-        """
-        if self.is_interactive:
-            self._leave_interactive_size()
-        self.interactive_editor.cleanup()
-        self.lyrics_mode_stack.setCurrentIndex(CLASSIC)
-        self._update_mode_switch()
+        super()._leave_interactive_mode()
         self._overflow_labels = []
         self.verse_order_edit.setPlaceholderText('')
 
-    def _enter_interactive_size(self):
-        """
-        Give interactive editing room: restore the size and lyrics/preview split last used in interactive mode, or
-        enlarge the dialog the first time, within the screen.
-        """
-        self._classic_size = self.size()
-        geometry = self.settings.value('interactive_editor/geometry')
-        if not geometry or not self.restoreGeometry(geometry):
-            available = self.screen().availableGeometry() if self.screen() else QtCore.QRect(0, 0, 1280, 800)
-            # (self.width is an attribute of OpenLP's form, so use size() for the dialog's size)
-            current = self.size()
-            self.resize(min(max(current.width(), INTERACTIVE_EDITOR_WIDTH), available.width()),
-                        min(max(current.height(), INTERACTIVE_EDITOR_HEIGHT), available.height()))
-        splitter_state = self.settings.value('interactive_editor/lyrics split')
-        if splitter_state:
-            self.interactive_editor.splitter.restoreState(splitter_state)
+    def _can_leave_interactive_mode(self):
+        return not self._reject_unlabelled_text()
 
-    def _leave_interactive_size(self):
-        """
-        Remember the interactive size and lyrics/preview split, and go back to the classic size.
-        """
-        self.settings.setValue('interactive_editor/geometry', self.saveGeometry())
-        self.settings.setValue('interactive_editor/lyrics split', self.interactive_editor.splitter.saveState())
-        if self._classic_size:
-            self.resize(self._classic_size)
-
-    def showEvent(self, event):
-        """
-        Reopen in interactive mode if that is what the user last chose. Deferred until the dialog is visible,
-        because the preview display needs a laid-out parent to size itself.
-        """
-        super().showEvent(event)
-        if not self.has_interactive_mode or event.spontaneous():
-            return
-        active = self.is_plugin_active()
-        self._update_mode_switch()
-        if active and self.settings.value('interactive_editor/interactive mode') and not self.is_interactive:
-            QtCore.QTimer.singleShot(0, self._restore_interactive_mode)
-
-    def _restore_interactive_mode(self):
-        if self.isVisible() and not self.is_interactive and self._enter_interactive_mode():
-            self.on_interactive_sections_changed()
-
-    def done(self, result):
-        """
-        Every way of closing the form ends here (Save, Cancel, Esc and the window's close button).
-        """
-        link, self._preview_link = self._preview_link, None
-        if self.has_interactive_mode:
-            self._leave_interactive_mode()
-        if link:
-            # A cancelled edit must not leave unsaved lyrics in Preview, from where they could be sent Live
-            link.finish(restore=result != QtWidgets.QDialog.DialogCode.Accepted)
-        super().done(result)
+    def _on_mode_changed(self):
+        self.on_interactive_sections_changed()
 
     # ---- Lyrics --------------------------------------------------------------------------------------------------
 
@@ -441,23 +232,7 @@ class InteractiveEditSongForm(EditSongForm):
 
     def load_song(self, song_id, preview=False):
         super().load_song(song_id, preview)
-        self._preview_link = None
-        if preview and self.has_interactive_mode and self.is_plugin_active():
-            # Only the Preview panel's edit button asks for a preview, so it is showing this song
-            controller = Registry().get('preview_controller')
-            if controller and controller.service_item and controller.service_item.is_text():
-                self._preview_link = PreviewLink(controller)
-
-    def _on_interactive_data_changed(self, verses, theme_name, slide_index):
-        if self._preview_link and self.is_interactive:
-            try:
-                self._preview_link.update(verses, theme_name, slide_index)
-            except Exception:
-                log.exception('Could not update the Preview panel')
-
-    def _on_theme_changed(self, theme_name):
-        if self.is_interactive:
-            self.interactive_editor.set_theme(theme_name)
+        self._link_preview(SongPreviewLink, preview)
 
     # ---- Verse order and warnings --------------------------------------------------------------------------------
 

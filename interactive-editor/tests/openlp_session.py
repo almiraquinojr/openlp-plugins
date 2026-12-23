@@ -19,12 +19,12 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>. #
 ##########################################################################
 """
-Drives a real OpenLP 3.1.x, started from source with the plugin installed, through editing a song.
+Drives a real OpenLP 3.1.x, started from source with the plugin installed, through editing a song and custom slides.
 
     python tests/openlp_session.py
 
 It uses the same OpenLP checkout as the tests, and its own temporary data folder and settings, so it does not touch an
-installed OpenLP's. OpenLP must not be running. Windows show up on the screen while it runs (about 30 seconds).
+installed OpenLP's. OpenLP must not be running. Windows show up on the screen while it runs (about 40 seconds).
 The screenshots are kept when SESSION_SCREENSHOTS names a folder.
 """
 import faulthandler
@@ -40,7 +40,7 @@ from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[1]
 REPO = PROJECT.parent
-TIME_LIMIT = 55
+TIME_LIMIT = 75
 SANDBOX = os.environ.get('SESSION_SANDBOX')
 SETTINGS = """[core]
 application%20version=3.1.7
@@ -48,6 +48,8 @@ has%20run%20wizard=true
 show%20splash=false
 update%20check=false
 [songs]
+status=1
+[custom]
 status=1
 [api]
 update%20check=false
@@ -123,6 +125,7 @@ def run():
     editor = form.interactive_editor
     preview, live = Registry().get('preview_controller'), Registry().get('live_controller')
     check(plugin.status == PluginStatus.Active, 'the plugin is active')
+    run_custom_slides()
     check(form.has_interactive_mode, 'the Songs plugin uses the interactive form')
     song_id = add_song(songs.manager)
     songs.media_item.on_song_list_load()
@@ -147,6 +150,10 @@ def run():
         from PyQt5 import QtCore
 
         def in_dialog():
+            if editor._is_paging or editor._is_rendering:
+                # We are in the event loop the Renderer runs meanwhile: it cannot finish before we return
+                QtCore.QTimer.singleShot(50, in_dialog)
+                return
             try:
                 actions()
             except Exception:
@@ -164,7 +171,7 @@ def run():
         check(form.mode_switch.isVisible() and not form.is_interactive, 'opens in classic mode with the mode switch')
         form.grab().save(SANDBOX + '/classic.png')
         form.interactive_mode_button.click()
-        check(form.is_interactive and form.lyrics_toolbar.isVisible(), 'interactive mode is on, with its tools')
+        check(form.is_interactive and form.editor_toolbar.isVisible(), 'interactive mode is on, with its tools')
         check(until(lambda: editor._is_preview_ready), 'the slide preview is ready')
         pump(1)
         edit_line('UNSAVED line')
@@ -217,6 +224,101 @@ def run():
               "with the plugin inactive the form is OpenLP's own")
         form.reject()
     edit_from_preview(inactive)
+
+
+def run_custom_slides():
+    from PyQt5 import QtCore
+    from openlp.core.common.registry import Registry
+    from openlp.plugins.custom.lib.customxmlhandler import CustomXML
+    from openlp.plugins.custom.lib.db import CustomSlide
+    custom = Registry().get('custom_plugin')
+    form, manager = custom.media_item.edit_custom_form, custom.db_manager
+    editor = form.interactive_editor
+    preview, live = Registry().get('preview_controller'), Registry().get('live_controller')
+    check(form.has_interactive_mode, 'the Custom Slides plugin uses the interactive form')
+    texts = ['Welcome\n\nCoffee {st}after{/st} the service', '', 'Prayer meeting\n[---]\nTuesday 19:30']
+    xml = CustomXML()
+    for number, text in enumerate(texts, 1):
+        xml.add_verse_to_lyrics('custom', str(number), text)
+    slide = CustomSlide(title='Session notices', text=str(xml.extract_xml(), 'utf-8'), credits='', theme_name='')
+    manager.save_object(slide)
+    slide_id = slide.id
+    custom.media_item.load_list()
+    custom.media_item.list_view.setCurrentRow(0)
+    custom.media_item.on_preview_click()
+    pump(.5)
+
+    def saved():
+        return [text for _attributes, text in CustomXML(manager.get_object(CustomSlide, slide_id).text).get_verses()]
+
+    def shown():
+        return [slide['text'] for slide in preview.service_item.display_slides]
+
+    def edit_from_preview(actions):
+        def in_dialog():
+            if editor._is_paging or editor._is_rendering:
+                # As for songs
+                QtCore.QTimer.singleShot(50, in_dialog)
+                return
+            try:
+                actions()
+            except Exception:
+                traceback.print_exc()
+                results.append(False)
+                form.reject()
+        QtCore.QTimer.singleShot(600, in_dialog)
+        preview.on_edit_song()
+        pump(.4)
+
+    original = shown()
+    check(len(original) == 3, 'the custom slides are in Preview')
+
+    def edit_and_cancel():
+        check(form.mode_switch.isVisible() and not form.is_interactive, 'opens with the slide list and the mode switch')
+        form.grab().save(SANDBOX + '/custom-classic.png')
+        form.interactive_mode_button.click()
+        check(form.is_interactive and form.editor_toolbar.isVisible(), 'interactive mode is on, with its tools')
+        check(until(lambda: editor._is_preview_ready and len(editor._slides) == 3), 'the slides are in the preview')
+        check([slide.text for slide in editor._slides] == [texts[0], '', 'Prayer meeting\nTuesday 19:30'],
+              'with their empty lines, and the optional split not used')
+        pump(1)
+        form.grab().save(SANDBOX + '/custom-interactive.png')
+
+        def in_preview():
+            return editor._preview_display._run_javascript('Reveal.getCurrentSlide().textContent', is_sync=True)
+        for index, text in ((2, 'Tuesday'), (0, 'Welcome')):
+            editor._on_slide_clicked(index)
+            check(until(lambda: text in (in_preview() or '')), 'slide {} is shown when clicked'.format(index + 1))
+        editor.text_edit.setTextCursor(editor.text_edit.document().find('the service'))
+        editor.text_edit.moveCursor(editor.text_edit.textCursor().EndOfBlock)
+        editor.insert_slide_split()
+        editor.text_edit.insertPlainText('New slide')
+        check(until(lambda: 'New slide' in (in_preview() or '')), 'a new slide is shown while it is typed')
+        editor.text_edit.document().find('Coffee').insertText('UNSAVED')
+        check(until(lambda: any('UNSAVED' in text for text in shown())), 'the Preview panel follows the edit')
+        check(saved() == texts and live.service_item is None, 'the database and Live are untouched')
+        form.reject()
+    edit_from_preview(edit_and_cancel)
+    check(shown() == original and saved() == texts, 'Cancel restores Preview and saves nothing')
+
+    def save_unchanged():
+        check(until(lambda: form.is_interactive), 'reopens in interactive mode')
+        pump(.7)
+        form.accept()
+    edit_from_preview(save_unchanged)
+    check(saved() == texts and shown() == original, 'saving without an edit changes nothing')
+
+    def long_slide():
+        until(lambda: form.is_interactive)
+        lines = ['Line {number}'.format(number=number) if number % 4 else '' for number in range(60)]
+        editor.text_edit.setPlainText('\n'.join(lines))
+        check(until(lambda: 'overflow' in editor.slide_list.overflow_label.text()), 'a long slide is warned about')
+        check(len(editor._slides) > 1, 'and split')
+        check(until(lambda: len(shown()) == len(editor._slides)), 'the same way as in the Preview panel')
+        blocks = [number for slide in editor._slides for number in slide.blocks]
+        check(blocks == list(range(60)), 'with every line on one of the slides')
+        form.reject()
+    edit_from_preview(long_slide)
 
 
 def add_song(manager):

@@ -19,16 +19,17 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>. #
 ##########################################################################
 """
-Interactive Song Editor community plugin.
+Interactive Editor community plugin, for songs and custom slides.
 
 OpenLP 3.1.x loads it from ``<data folder>/contrib/plugins/interactiveeditor/``, so it works with an official build
 without rebuilding OpenLP. It uses relative imports so the folder can live anywhere the loader finds it.
 
-OpenLP has no hook for changing the song editor. Community plugins are loaded after the Songs plugin's modules but
-before it creates its editor, so this plugin puts its own form in the place of OpenLP's
-(:func:`install_song_editor`). An error here would stop OpenLP from starting, so when anything is not as expected
-OpenLP's own editor is left in place.
+OpenLP has no hook for changing its editors. Community plugins are loaded after the modules of the Songs and Custom
+Slides plugins but before those create their editors, so this plugin puts its own forms in the place of OpenLP's
+(:func:`install_editors`). An error here would stop OpenLP from starting, so when anything is not as expected OpenLP's
+own editor is left in place.
 """
+import importlib
 import logging
 import re
 
@@ -42,21 +43,30 @@ from openlp.core.version import get_version
 
 log = logging.getLogger(__name__)
 
-__version__ = '0.2.3'
+__version__ = '0.3.0'
 
-# The 3.1.x releases whose song editor this plugin was written for: 3.1.7 and later
+# The 3.1.x releases whose editors this plugin was written for: 3.1.7 and later
 SUPPORTED_SERIES = (3, 1)
 FIRST_SUPPORTED_PATCH = 7
+# The arguments of install_editor() for each editor
+EDITORS = (
+    ('openlp.plugins.songs.lib.mediaitem', 'EditSongForm', '.lib.editsongform', 'InteractiveEditSongForm'),
+    ('openlp.plugins.custom.lib.mediaitem', 'EditCustomForm', '.lib.editcustomform', 'InteractiveEditCustomForm'),
+)
 
 # Settings.value() raises KeyError for unknown keys, and State reads the status while the plugin is constructed
 Settings.extend_default_settings({
-    # Active from the start: installing it is choosing it, and the editor still opens in its classic mode
+    # Active from the start: installing it is choosing it, and the editors still open in their classic mode
     'interactive_editor/status': PluginStatus.Active,
     'interactive_editor/interactive mode': False,          # Open the song editor in interactive mode
     'interactive_editor/geometry': QtCore.QByteArray(),    # The song editor's size in interactive mode
     # The lyrics/preview split. (Up to 0.2.x it was 'splitter'; renamed so that old splits do not hide the new layout)
     'interactive_editor/lyrics split': QtCore.QByteArray(),
-    'interactive_editor/text size': 150,                  # The lyrics' text size, in percent of the form's
+    # The same for the editor of custom slides
+    'interactive_editor/custom interactive mode': False,
+    'interactive_editor/custom geometry': QtCore.QByteArray(),
+    'interactive_editor/custom split': QtCore.QByteArray(),
+    'interactive_editor/text size': 150,                  # The text size in both editors, in percent of the form's
 })
 
 
@@ -73,38 +83,51 @@ def is_supported(version):
     return (major, minor) == SUPPORTED_SERIES and patch >= FIRST_SUPPORTED_PATCH
 
 
-def install_song_editor():
+def install_editor(media_item_module, form_name, own_module, own_form_name):
     """
-    Make the Songs plugin create the interactive song editor instead of OpenLP's own.
+    Make one of OpenLP's plugins create this plugin's form instead of OpenLP's own.
 
+    :param media_item_module: The module that creates the form
+    :param form_name: The name it creates the form by
+    :param own_module: This plugin's module with the form to use
+    :param own_form_name: The name of that form
     :return: Whether it will
     """
-    version = get_version()['version']
-    if not is_supported(version):
-        log.warning('The interactive song editor does not support OpenLP %s: keeping the normal song editor', version)
-        return False
     try:
-        from openlp.plugins.songs.lib import mediaitem
-        from .lib.editsongform import InteractiveEditSongForm
-        # The name the Songs plugin creates its editor by
-        if not issubclass(InteractiveEditSongForm, mediaitem.EditSongForm):
-            log.warning('The song editor was already replaced: keeping that one')
+        media_item = importlib.import_module(media_item_module)
+        own_form = getattr(importlib.import_module(own_module, __package__), own_form_name)
+        if not issubclass(own_form, getattr(media_item, form_name)):
+            log.warning('%s was already replaced: keeping that one', form_name)
             return False
-        mediaitem.EditSongForm = InteractiveEditSongForm
+        setattr(media_item, form_name, own_form)
     except Exception:
-        log.exception('Could not install the interactive song editor: keeping the normal song editor')
+        log.exception('Could not install %s: keeping the normal editor', own_form_name)
         return False
     return True
 
 
+def install_editors():
+    """
+    Install the interactive editors of songs and custom slides. When one of them cannot be, the other still is.
+
+    :return: Whether any was installed
+    """
+    version = get_version()['version']
+    if not is_supported(version):
+        log.warning('The interactive editor does not support OpenLP %s: keeping the normal editors', version)
+        return False
+    installed = [install_editor(*editor) for editor in EDITORS]
+    return any(installed)
+
+
 class InteractiveEditorPlugin(Plugin):
     """
-    Adds the interactive mode to the song editor.
+    Adds the interactive mode to the editors of songs and custom slides.
     """
     def __init__(self):
         super().__init__('interactive_editor', version=__version__)
         self.weight = -4
-        self.is_installed = install_song_editor()
+        self.is_installed = install_editors()
         try:
             from .lib.icons import editor_icon
             self.icon_path = editor_icon('interactive_edit')
@@ -113,7 +136,8 @@ class InteractiveEditorPlugin(Plugin):
             log.exception('Could not load the plugin icon')
         # The State name must match the Registry key, which RegistryBase derives from the class name
         # (InteractiveEditorPlugin -> 'interactive_editor_plugin')
-        State().add_service('interactive_editor', self.weight, is_plugin=True, requires='songs')
+        # (It does not require 'songs': the editor of custom slides works without)
+        State().add_service('interactive_editor', self.weight, is_plugin=True)
         State().update_pre_conditions('interactive_editor', self.check_pre_conditions())
 
     def check_pre_conditions(self):
@@ -121,14 +145,14 @@ class InteractiveEditorPlugin(Plugin):
 
     @staticmethod
     def about():
-        return translate('InteractiveEditorPlugin', '<strong>Interactive Song Editor</strong><br />Adds an '
-                         'interactive mode to the song editor: all lyrics as text, next to a live preview of the '
-                         'slides they make.')
+        return translate('InteractiveEditorPlugin', '<strong>Interactive Editor</strong><br />Adds an interactive '
+                         'mode to the editors of songs and custom slides: all text at once, next to a live preview of '
+                         'the slides it makes.')
 
     def set_plugin_text_strings(self):
         """
         The names OpenLP shows for the plugin.
         """
-        name = translate('InteractiveEditorPlugin', 'Interactive Song Editor')
+        name = translate('InteractiveEditorPlugin', 'Interactive Editor')
         self.text_strings[StringContent.Name] = {'singular': name, 'plural': name}
         self.text_strings[StringContent.VisibleName] = {'title': name}

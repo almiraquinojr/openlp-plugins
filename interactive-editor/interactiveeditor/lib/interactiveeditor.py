@@ -19,8 +19,8 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>. #
 ##########################################################################
 """
-The :mod:`~interactiveeditor.lib.interactiveeditor` module provides the
-interactive song editor widget with a side-by-side text editor and live preview.
+The :mod:`~interactiveeditor.lib.interactiveeditor` module provides the interactive song editor widget: all lyrics as
+text, in sections that start with a label such as ``[Verse 1]``, next to the slides they make.
 """
 import logging
 import re
@@ -28,40 +28,17 @@ from collections import namedtuple
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from openlp.core.common import CONTROL_CHARS
 from openlp.core.common.i18n import translate
-from openlp.core.common.registry import Registry
-from openlp.core.display.render import remove_tags, render_tags
-from openlp.core.display.screens import ScreenList
-from openlp.core.lib.formattingtags import FormattingTags
-from openlp.core.widgets.edits import SpellTextEdit
-from openlp.core.widgets.layouts import AspectRatioLayout
 from openlp.plugins.songs.lib import VerseType
 
 from .icons import editor_icon
-from .lyricsformatting import TAG_TOKEN, applied_tags, insert_tagged_text, tagged_text, \
-    tags_of, toggle_tag
-from .versehighlighter import OPTIONAL_SPLIT, VerseTagHighlighter
+from .lyricsformatting import TAG_TOKEN, insert_tagged_text, tagged_text
+from .slideeditor import FORCED, OPTIONAL, SlideEditorWidget, SlideSplit, SlideTextEdit, page_part
+from .slidehighlighter import OPTIONAL_SPLIT
+from .versehighlighter import VerseTagHighlighter
 from .verselabels import TAG_COLORS, from_visual_tag, to_visual_tag
 
 log = logging.getLogger(__name__)
-
-PREVIEW_DEBOUNCE_MS = 300
-# Paging the slides renders every slide, so it waits a little longer after typing stops than the preview does
-OVERFLOW_CHECK_DEBOUNCE_MS = 500
-# The lyrics and the slide share the width 40:60, whatever the window's size
-LYRICS_SHARE = 40
-PREVIEW_SHARE = 60
-# The lyrics' text size, in percent of the rest of the form's
-TEXT_SIZES = (100, 125, 150, 175, 200, 250, 300)
-DEFAULT_TEXT_SIZE = 150
-
-
-FORCED = 'forced'
-OPTIONAL = 'optional'
-# A slide split found in the editor: its kind (FORCED or OPTIONAL) and, for a forced split, the number of the slide
-# that starts after it within the section (optional splits only split when the text does not fit, so they get none)
-SlideSplit = namedtuple('SlideSplit', ['kind', 'number'])
 
 
 def _gap_kind(line):
@@ -174,42 +151,6 @@ def find_sections(document):
     return sections
 
 
-# A slide as shown on screen: its section's verse_def (e.g. 'c1'), the editor block numbers of its lines, its text
-# with formatting tags ('\n' between lines), and whether its section part had to be split because it did not fit
-EditorSlide = namedtuple('EditorSlide', ['verse_def', 'blocks', 'text', 'overflows'])
-
-
-def _add_part_slides(slides, verse_def, part, paginate):
-    """
-    Add the slides of one part of a section (the lines between two forced splits) to ``slides``.
-
-    :param part: The part's lines as (block number, tagged text) pairs; optional split markers have text None
-    :param paginate: The Renderer's pagination (text -> pages), or None to show the part as one slide
-    """
-    while part and part[-1][1] is None:
-        part.pop()
-    lyrics = [(number, line) for number, line in part if line is not None]
-    if not lyrics:
-        return
-    line_counts = [len(lyrics)]
-    overflows = False
-    if paginate:
-        part_text = '\n'.join(OPTIONAL_SPLIT if line is None else line for _number, line in part)
-        pages = paginate(part_text)
-        counts = [page.count('<br>') + 1 for page in pages]
-        if sum(counts) == len(lyrics):
-            line_counts = counts
-        # Only a split the Renderer had to make itself means the text does not fit; optional splits are intended
-        pieces = re.split(r'\n{marker}\n'.format(marker=re.escape(OPTIONAL_SPLIT)), part_text)
-        overflows = len(pages) > len(pieces) or (len(pieces) > 1 and any(len(paginate(p)) > 1 for p in pieces))
-    start = 0
-    for count in line_counts:
-        page = lyrics[start:start + count]
-        slides.append(EditorSlide(verse_def, [number for number, _line in page],
-                                  '\n'.join(line for _number, line in page), overflows))
-        start += count
-
-
 def build_slides(document, paginate=None):
     """
     Work out the slides the lyrics will be shown as: each section is cut at its forced splits, and each part is paged
@@ -227,7 +168,7 @@ def build_slides(document, paginate=None):
         while block.isValid() and block.blockNumber() <= section.last_block:
             gap = _gap_kind(block.text())
             if gap == FORCED:
-                _add_part_slides(slides, verse_def, part, paginate)
+                slides.extend(page_part(verse_def, part, paginate))
                 part = []
             elif gap == OPTIONAL:
                 if part:
@@ -236,7 +177,7 @@ def build_slides(document, paginate=None):
                 end = block.position() + len(block.text())
                 part.append((block.blockNumber(), tagged_text(document, block.position(), end)))
             block = block.next()
-        _add_part_slides(slides, verse_def, part, paginate)
+        slides.extend(page_part(verse_def, part, paginate))
     return slides
 
 
@@ -264,203 +205,6 @@ def slide_at_block(slides, sections, block_number):
             return in_section[0]
     earlier = [index for index, slide in enumerate(slides) if slide.blocks[0] <= block_number]
     return earlier[-1] if earlier else 0
-
-
-THUMBNAIL_WIDTH = 128
-WARNING_COLOR = '#F44336'
-
-
-def _theme_value(theme, name, default=None):
-    value = getattr(theme, name, default) if theme is not None else default
-    return default if value is None else value
-
-
-def render_thumbnail(slide, theme, size, screen_height):
-    """
-    Draw a small picture of a slide: the theme's background (colour, gradient or image) with the slide's lines in the
-    theme's main font, colour and alignment, scaled down from the screen. A slide that is too long gets a red border.
-
-    :param slide: An EditorSlide
-    :param theme: The theme data, or None for white text on black
-    :param size: The QSize of the thumbnail
-    :param screen_height: The height of the display screen, to scale the font
-    :return: A QPixmap
-    """
-    pixmap = QtGui.QPixmap(size)
-    pixmap.fill(QtGui.QColor('#000000'))
-    painter = QtGui.QPainter(pixmap)
-    try:
-        _paint_thumbnail(painter, slide, theme, size, screen_height)
-    except Exception:
-        log.exception('Could not draw the thumbnail of a slide')
-    finally:
-        # Qt aborts the program when a pixmap is deleted while it is still being painted on
-        painter.end()
-    return pixmap
-
-
-def _paint_thumbnail(painter, slide, theme, size, screen_height):
-    painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-    painter.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
-    rect = QtCore.QRect(QtCore.QPoint(0, 0), size)
-    background_type = str(_theme_value(theme, 'background_type', 'solid')).lower()
-    if background_type == 'solid':
-        painter.fillRect(rect, QtGui.QColor(_theme_value(theme, 'background_color', '#000000')))
-    elif background_type == 'gradient':
-        start = QtGui.QColor(_theme_value(theme, 'background_start_color', '#000000'))
-        end = QtGui.QColor(_theme_value(theme, 'background_end_color', '#000000'))
-        direction = str(_theme_value(theme, 'background_direction', 'vertical')).lower()
-        if direction == 'circular':
-            gradient = QtGui.QRadialGradient(QtCore.QPointF(rect.center()), max(size.width(), size.height()) / 2)
-        elif direction == 'horizontal':
-            gradient = QtGui.QLinearGradient(0, 0, size.width(), 0)
-        elif direction == 'lefttop':
-            gradient = QtGui.QLinearGradient(0, 0, size.width(), size.height())
-        elif direction == 'leftbottom':
-            gradient = QtGui.QLinearGradient(0, size.height(), size.width(), 0)
-        else:
-            gradient = QtGui.QLinearGradient(0, 0, 0, size.height())
-        gradient.setColorAt(0, start)
-        gradient.setColorAt(1, end)
-        painter.fillRect(rect, QtGui.QBrush(gradient))
-    elif background_type == 'image' and _theme_value(theme, 'background_filename'):
-        painter.fillRect(rect, QtGui.QColor(_theme_value(theme, 'background_border_color', '#000000')))
-        image = QtGui.QPixmap(str(_theme_value(theme, 'background_filename')))
-        if not image.isNull():
-            scaled = image.scaled(size, QtCore.Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                                  QtCore.Qt.TransformationMode.SmoothTransformation)
-            painter.drawPixmap(QtCore.QPoint((size.width() - scaled.width()) // 2,
-                                             (size.height() - scaled.height()) // 2), scaled)
-    scale = size.height() / max(1, screen_height)
-    font = QtGui.QFont(str(_theme_value(theme, 'font_main_name', 'Arial')))
-    font.setPixelSize(max(3, round(int(_theme_value(theme, 'font_main_size', 40)) * scale)))
-    font.setBold(bool(_theme_value(theme, 'font_main_bold', False)))
-    font.setItalic(bool(_theme_value(theme, 'font_main_italics', False)))
-    painter.setFont(font)
-    painter.setPen(QtGui.QColor(_theme_value(theme, 'font_main_color', '#FFFFFF')))
-    if _theme_value(theme, 'font_main_override', False):
-        text_rect = QtCore.QRectF(int(_theme_value(theme, 'font_main_x', 0)) * scale,
-                                  int(_theme_value(theme, 'font_main_y', 0)) * scale,
-                                  int(_theme_value(theme, 'font_main_width', 0)) * scale,
-                                  int(_theme_value(theme, 'font_main_height', 0)) * scale)
-    else:
-        margin = size.width() * 0.04
-        text_rect = QtCore.QRectF(margin, margin, size.width() - 2 * margin, size.height() - 2 * margin)
-    horizontal = {0: QtCore.Qt.AlignmentFlag.AlignLeft, 1: QtCore.Qt.AlignmentFlag.AlignRight,
-                  3: QtCore.Qt.AlignmentFlag.AlignJustify}.get(int(_theme_value(theme, 'display_horizontal_align', 2)),
-                                                               QtCore.Qt.AlignmentFlag.AlignHCenter)
-    vertical = {0: QtCore.Qt.AlignmentFlag.AlignTop, 2: QtCore.Qt.AlignmentFlag.AlignBottom}.get(
-        int(_theme_value(theme, 'display_vertical_align', 1)), QtCore.Qt.AlignmentFlag.AlignVCenter)
-    painter.drawText(text_rect, int(horizontal | vertical | QtCore.Qt.TextFlag.TextWordWrap),
-                     remove_tags(slide.text, can_remove_chords=True))
-    if slide.overflows:
-        painter.setPen(QtGui.QPen(QtGui.QColor(WARNING_COLOR), 3))
-        painter.drawRect(QtCore.QRectF(1.5, 1.5, size.width() - 3, size.height() - 3))
-
-
-def _slide_numbers_text(numbers):
-    """
-    A short list of slide numbers: consecutive numbers become a range, e.g. '6', '6 and 7', '1–4' or '1–4 and 9'.
-    """
-    ranges = []
-    for number in numbers:
-        if ranges and number == ranges[-1][1] + 1:
-            ranges[-1][1] = number
-        else:
-            ranges.append([number, number])
-    numbers = [str(first) if first == last else
-               ('{first} and {last}' if last == first + 1 else '{first}–{last}').format(first=first, last=last)
-               for first, last in ranges]
-    if len(numbers) == 1:
-        return numbers[0]
-    template = translate('InteractiveEditorPlugin', '{first} and {last}')
-    return template.format(first=', '.join(numbers[:-1]), last=numbers[-1])
-
-
-class SlideStrip(QtWidgets.QWidget):
-    """
-    A strip of slide thumbnails under the preview, with a "Slide 3 of 9" counter and a warning naming the slides that
-    are too long for the screen. Clicking a thumbnail emits ``slideClicked``.
-    """
-    slideClicked = QtCore.pyqtSignal(int)
-
-    def __init__(self, parent=None, ratio=16 / 9):
-        super().__init__(parent)
-        self.ratio = ratio
-        layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(0, 4, 0, 0)
-        layout.setSpacing(4)
-        status = QtWidgets.QHBoxLayout()
-        self.counter_label = QtWidgets.QLabel(self)
-        self.counter_label.setObjectName('slide_counter_label')
-        self.overflow_label = QtWidgets.QLabel(self)
-        self.overflow_label.setObjectName('slide_overflow_label')
-        self.overflow_label.setStyleSheet('color: {color};'.format(color=WARNING_COLOR))
-        status.addWidget(self.counter_label)
-        status.addStretch()
-        status.addWidget(self.overflow_label)
-        layout.addLayout(status)
-        self.list = QtWidgets.QListWidget(self)
-        self.list.setObjectName('slide_strip_list')
-        self.list.setViewMode(QtWidgets.QListView.ViewMode.IconMode)
-        self.list.setFlow(QtWidgets.QListView.Flow.LeftToRight)
-        self.list.setWrapping(False)
-        self.list.setMovement(QtWidgets.QListView.Movement.Static)
-        self.list.setResizeMode(QtWidgets.QListView.ResizeMode.Adjust)
-        self.list.setSpacing(4)
-        self.list.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.list.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.list.setIconSize(self.thumbnail_size())
-        self.list.setFixedHeight(self.thumbnail_size().height() + self.list.horizontalScrollBar().sizeHint().height()
-                                 + 16)
-        self.list.itemClicked.connect(lambda item: self.slideClicked.emit(self.list.row(item)))
-        layout.addWidget(self.list)
-        self._slide_count = 0
-
-    def thumbnail_size(self):
-        return QtCore.QSize(THUMBNAIL_WIDTH, round(THUMBNAIL_WIDTH / self.ratio))
-
-    def set_slides(self, slides, theme, screen_height):
-        """
-        Show a thumbnail for each slide and the warning for slides that are too long.
-        """
-        current = self.list.currentRow()
-        self.list.blockSignals(True)
-        self.list.clear()
-        size = self.thumbnail_size()
-        for number, slide in enumerate(slides, 1):
-            item = QtWidgets.QListWidgetItem(QtGui.QIcon(render_thumbnail(slide, theme, size, screen_height)), '')
-            item.setToolTip('{tag}: {text}'.format(tag=slide.verse_def.upper(),
-                                                   text=remove_tags(slide.text, can_remove_chords=True)))
-            self.list.addItem(item)
-        self._slide_count = len(slides)
-        overflowing = [number for number, slide in enumerate(slides, 1) if slide.overflows]
-        if not overflowing:
-            self.overflow_label.setText('')
-        elif len(overflowing) == 1:
-            self.overflow_label.setText(translate('InteractiveEditorPlugin', 'Slide {numbers} overflows').format(
-                numbers=_slide_numbers_text(overflowing)))
-        else:
-            self.overflow_label.setText(translate('InteractiveEditorPlugin', 'Slides {numbers} overflow').format(
-                numbers=_slide_numbers_text(overflowing)))
-        self.overflow_label.setToolTip(
-            translate('InteractiveEditorPlugin', 'Too long for one slide, will be split automatically'))
-        self.list.blockSignals(False)
-        self.select_slide(current if 0 <= current < len(slides) else 0)
-
-    def select_slide(self, row):
-        """
-        Highlight a slide and update the counter, without emitting ``slideClicked``.
-        """
-        if row is None or not 0 <= row < self._slide_count:
-            self.counter_label.setText('')
-            return
-        self.list.blockSignals(True)
-        self.list.setCurrentRow(row)
-        self.list.scrollToItem(self.list.item(row))
-        self.list.blockSignals(False)
-        self.counter_label.setText(translate('InteractiveEditorPlugin', 'Slide {number} of {count}').format(
-            number=row + 1, count=self._slide_count))
 
 
 def short_tag(section):
@@ -491,33 +235,25 @@ class SectionGutter(QtWidgets.QWidget):
         self.text_edit.gutter_clicked(event.pos(), event.globalPos())
 
 
-class LyricsTextEdit(SpellTextEdit):
+class LyricsTextEdit(SlideTextEdit):
     """
-    The interactive editor's text box: a SpellTextEdit whose right-click menu also offers "Insert section", so new
-    section labels can be added where the user is pointing, and which draws a rule across each blank line that
-    splits a slide.
+    The song editor's text box: its right-click menu also offers "Insert section", so new section labels can be added
+    where the user is pointing, and it has a margin that shows the sections.
     """
-    def __init__(self, editor, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self._editor = editor
-        # Whether a blank line splits a slide depends on the lines after it, so redraw the rules on every change
-        self.textChanged.connect(self.viewport().update)
+    def _setup_margin(self):
         # The section gutter scrolls with the text and is redrawn when the text changes
         self.gutter = SectionGutter(self)
-        self._form_point_size = self.font().pointSizeF()
-        self.set_text_size(DEFAULT_TEXT_SIZE)
         self.updateRequest.connect(self._update_gutter)
         self.textChanged.connect(self.gutter.update)
 
+    def find_splits(self):
+        return find_slide_splits(self.document())
+
     def set_text_size(self, percent):
         """
-        Set the size of the text on screen, in percent of the form's. The gutter and the slide rules follow it; the
-        song and its slides do not change.
+        Set the size of the text on screen, which the gutter follows.
         """
-        self.text_size = min(TEXT_SIZES, key=lambda size: abs(size - percent))
-        font = QtGui.QFont(self.font())
-        font.setPointSizeF(self._form_point_size * self.text_size / 100)
-        self.setFont(font)
+        super().set_text_size(percent)
         self.setViewportMargins(self.gutter_width(), 0, 0, 0)
         self._place_gutter()
 
@@ -540,19 +276,6 @@ class LyricsTextEdit(SpellTextEdit):
     def _place_gutter(self):
         contents = self.contentsRect()
         self.gutter.setGeometry(QtCore.QRect(contents.left(), contents.top(), self.gutter_width(), contents.height()))
-
-    def _visible_blocks(self):
-        """
-        Yield (block, top, bottom) for each block visible in the viewport, in viewport coordinates.
-        """
-        block = self.firstVisibleBlock()
-        offset = self.contentOffset()
-        while block.isValid():
-            geometry = self.blockBoundingGeometry(block).translated(offset)
-            if geometry.top() > self.viewport().height():
-                break
-            yield block, geometry.top(), geometry.bottom()
-            block = block.next()
 
     def paint_gutter(self, event):
         """
@@ -608,113 +331,6 @@ class LyricsTextEdit(SpellTextEdit):
         if chosen and VerseType.tags[chosen.data()] != section.verse_tag:
             self._editor.change_section_type(section.label_block, chosen.data())
 
-    def paintEvent(self, event):
-        """
-        Draw the text, then a rule across each slide split: dashed and labelled with the next slide's number for a
-        forced split, dotted and labelled "optional split" for an optional one.
-        """
-        super().paintEvent(event)
-        splits = find_slide_splits(self.document())
-        if not splits:
-            return
-        painter = QtGui.QPainter(self.viewport())
-        color = self.palette().color(QtGui.QPalette.ColorRole.PlaceholderText)
-        font = QtGui.QFont(self.font())
-        font.setPointSizeF(max(6.0, font.pointSizeF() * 0.8))
-        painter.setFont(font)
-        metrics = QtGui.QFontMetrics(font)
-        offset = self.contentOffset()
-        block = self.firstVisibleBlock()
-        while block.isValid():
-            geometry = self.blockBoundingGeometry(block).translated(offset)
-            if geometry.top() > event.rect().bottom():
-                break
-            split = splits.get(block.blockNumber())
-            if split:
-                if split.kind == FORCED:
-                    label = translate('InteractiveEditorPlugin', 'slide {number}').format(number=split.number)
-                    pen_style = QtCore.Qt.PenStyle.DashLine
-                else:
-                    label = translate('InteractiveEditorPlugin', 'optional split')
-                    pen_style = QtCore.Qt.PenStyle.DotLine
-                label_width = metrics.horizontalAdvance(label)
-                right = self.viewport().width() - 6
-                middle = round(geometry.top() + geometry.height() / 2)
-                painter.setPen(QtGui.QPen(color, 1, pen_style))
-                painter.drawLine(6, middle, right - label_width - 8, middle)
-                painter.setPen(color)
-                painter.drawText(right - label_width, middle + metrics.ascent() // 2 - 1, label)
-            block = block.next()
-        painter.end()
-
-    def html_tag(self, tag):
-        """
-        Apply a formatting tag chosen from the right-click Formatting Tags menu as styling, toggling it off when the
-        selection already has it. Tags without an end tag (such as a line break) are inserted as text.
-
-        :param tag: The tag's description, as shown in the menu
-        """
-        tag = tag.replace('&', '')
-        for html in FormattingTags.get_html_tags():
-            if tag == html['desc']:
-                if html['end tag']:
-                    self._editor.toggle_formatting(html['start tag'][1:-1])
-                else:
-                    self.textCursor().insertText(html['start tag'])
-                return
-
-    def keyPressEvent(self, event):
-        """
-        Backspace and Delete remove an optional split as a whole, the way they remove the empty line of a forced one.
-        """
-        if event.key() in (QtCore.Qt.Key.Key_Backspace, QtCore.Qt.Key.Key_Delete) and \
-                self._delete_optional_split(event.key() == QtCore.Qt.Key.Key_Backspace):
-            event.accept()
-            return
-        super().keyPressEvent(event)
-
-    def _delete_optional_split(self, is_backspace):
-        """
-        Remove the optional split marker line that Backspace or Delete would otherwise break up: the line the cursor
-        is on, or the one it is about to be joined with.
-
-        :param is_backspace: Whether to look before the cursor, and not after it
-        :return: Whether there was one to remove
-        """
-        cursor = self.textCursor()
-        if cursor.hasSelection():
-            return False
-        block = cursor.block()
-        on_marker = block.text().strip() == OPTIONAL_SPLIT
-        if not on_marker:
-            if not (cursor.atBlockStart() if is_backspace else cursor.atBlockEnd()):
-                return False
-            block = block.previous() if is_backspace else block.next()
-            if not block.isValid() or block.text().strip() != OPTIONAL_SPLIT:
-                return False
-        # The marker goes with the line break before it, or after it on the first line
-        has_line_above = block.previous().isValid()
-        cursor.setPosition(block.position() - 1 if has_line_above else 0)
-        if has_line_above:
-            cursor.setPosition(block.position() + block.length() - 1, QtGui.QTextCursor.MoveMode.KeepAnchor)
-        else:
-            cursor.movePosition(QtGui.QTextCursor.MoveOperation.NextBlock, QtGui.QTextCursor.MoveMode.KeepAnchor)
-        cursor.removeSelectedText()
-        # Now at the end of the line above. The cursor belongs on the line below when it was there, or when Delete was
-        # pressed on the split itself
-        if has_line_above and on_marker != is_backspace:
-            cursor.movePosition(QtGui.QTextCursor.MoveOperation.NextBlock)
-        self.setTextCursor(cursor)
-        return True
-
-    def insertFromMimeData(self, source):
-        """
-        Paste as plain text, showing any formatting tags in it as styling.
-        """
-        cursor = self.textCursor()
-        insert_tagged_text(cursor, CONTROL_CHARS.sub('', source.text()), tags_of(self.currentCharFormat()))
-        self.setTextCursor(cursor)
-
     def createStandardContextMenu(self, *args):
         menu = super().createStandardContextMenu(*args)
         section_menu = self._editor.create_section_menu(menu)
@@ -726,110 +342,21 @@ class LyricsTextEdit(SpellTextEdit):
         return menu
 
 
-class InteractiveEditorWidget(QtWidgets.QWidget):
+class InteractiveEditorWidget(SlideEditorWidget):
     """
-    A split-screen widget providing a text editor with verse tag syntax highlighting
-    on the left, and a live slide preview (DisplayWindow) on the right.
+    The interactive song editor.
     """
-    interactiveDataChanged = QtCore.pyqtSignal(list, str, int)
-    # Verse labels (e.g. 'C1') that have a slide too long for the screen; empty when everything fits
-    overflowChanged = QtCore.pyqtSignal(list)
-    # Emitted after the slides were rebuilt from the lyrics, e.g. when sections were added, removed or renamed
-    slidesChanged = QtCore.pyqtSignal()
+    text_edit_class = LyricsTextEdit
+    highlighter_class = VerseTagHighlighter
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._preview_debounce_timer = None
-        self._current_theme_data = None
-        self._preview_display = None
-        self._is_preview_ready = False
-        self._is_rendering = False
-        self._update_pending = False
-        self._is_paging = False
-        try:
-            screen = ScreenList().current
-            self.ratio = screen.display_geometry.width() / screen.display_geometry.height()
-            self.screen_height = screen.display_geometry.height()
-        except Exception:
-            log.exception('Could not determine screen aspect ratio; defaulting to 16:9')
-            self.ratio = 16 / 9
-            self.screen_height = 1080
-        self._setup_ui()
+    def get_content(self):
+        return self.get_verses()
 
-    def _setup_ui(self):
-        """
-        Set up the splitter layout with text editor and preview panel.
-        """
-        layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        # Splitter
-        self.splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal, self)
-        # Left: text editor, under the song form's editing tools (see set_toolbar)
-        # Both are in one frame, like the preview's, so that the two panels line up
-        self.lyrics_container = QtWidgets.QFrame(self)
-        self.lyrics_container.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
-        self.lyrics_container.setFrameShadow(QtWidgets.QFrame.Shadow.Sunken)
-        self.lyrics_layout = QtWidgets.QVBoxLayout(self.lyrics_container)
-        self.lyrics_layout.setContentsMargins(0, 0, 0, 0)
-        self.lyrics_layout.setSpacing(0)
-        self.text_edit = LyricsTextEdit(self, self, formatting_tags_allowed=True)
-        self.text_edit.setObjectName('interactive_text_edit')
-        self.text_edit.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-        # Replace the default highlighter with our verse tag highlighter
-        self._setup_highlighter()
-        self.lyrics_layout.addWidget(self.text_edit)
-        self.splitter.addWidget(self.lyrics_container)
-        # Right: preview panel
-        self.preview_container = QtWidgets.QWidget(self)
-        self.preview_layout = QtWidgets.QVBoxLayout(self.preview_container)
-        self.preview_layout.setContentsMargins(0, 0, 0, 0)
+    def build_slides(self, paginate=None):
+        return build_slides(self.text_edit.document(), paginate)
 
-        # Aspect Ratio Frame (matches SlideController)
-        self.preview_frame = QtWidgets.QFrame(self.preview_container)
-        self.preview_frame.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
-        self.preview_frame.setFrameShadow(QtWidgets.QFrame.Shadow.Sunken)
-        self.preview_frame.setObjectName('preview_frame')
-        self.aspect_ratio_layout = AspectRatioLayout(self.preview_frame, self.ratio)
-        self.aspect_ratio_layout.setContentsMargins(0, 0, 0, 0)
-        self.aspect_ratio_layout.resize.connect(self._on_preview_resize)
-
-        self.preview_label = QtWidgets.QLabel('Preview will appear here')
-        self.preview_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        self.aspect_ratio_layout.addWidget(self.preview_label)
-
-        # The preview takes all the height it can get, with the strip of all slides at the bottom
-        self.preview_layout.addWidget(self.preview_frame, 1)
-        self.slide_list = SlideStrip(self.preview_container, self.ratio)
-        self.slide_list.slideClicked.connect(self._on_slide_clicked)
-        self.preview_layout.addWidget(self.slide_list)
-        self.splitter.addWidget(self.preview_container)
-        self.splitter.setStretchFactor(0, LYRICS_SHARE)
-        self.splitter.setStretchFactor(1, PREVIEW_SHARE)
-        self.splitter.setSizes([LYRICS_SHARE * 10, PREVIEW_SHARE * 10])
-        layout.addWidget(self.splitter)
-        # Connect cursor change for preview updates
-        self.text_edit.cursorPositionChanged.connect(self._on_cursor_changed)
-        # Rebuild the slides (paging, slide list, overflow) once typing pauses
-        self._slides = []
-        self._overflow_timer = QtCore.QTimer(self)
-        self._overflow_timer.setSingleShot(True)
-        self._overflow_timer.setInterval(OVERFLOW_CHECK_DEBOUNCE_MS)
-        self._overflow_timer.timeout.connect(self.refresh_slides)
-        self.text_edit.textChanged.connect(self._overflow_timer.start)
-        # Ctrl+Enter splits the slide at the cursor
-        self.split_shortcut = QtWidgets.QShortcut(QtGui.QKeySequence('Ctrl+Return'), self.text_edit)
-        self.split_shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetShortcut)
-        self.split_shortcut.activated.connect(self.insert_slide_split)
-        # Ctrl+Shift+Enter adds an optional split
-        self.optional_split_shortcut = QtWidgets.QShortcut(QtGui.QKeySequence('Ctrl+Shift+Return'), self.text_edit)
-        self.optional_split_shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetShortcut)
-        self.optional_split_shortcut.activated.connect(self.insert_optional_split)
-
-    def set_toolbar(self, toolbar):
-        """
-        Put the editing tools on top of the text box.
-        """
-        self.lyrics_layout.insertWidget(0, toolbar)
+    def slide_at(self, block_number):
+        return slide_at_block(self._slides, find_sections(self.text_edit.document()), block_number)
 
     def create_section_menu(self, parent):
         """
@@ -910,132 +437,6 @@ class InteractiveEditorWidget(QtWidgets.QWidget):
         """
         self._insert_split(OPTIONAL_SPLIT)
 
-    def toggle_formatting(self, code):
-        """
-        Apply a formatting tag (e.g. 'st' for bold) to the selection, shown as styling, or remove it when the selection
-        already has it.
-
-        :param code: The formatting tag code
-        """
-        toggle_tag(self.text_edit, code)
-        self.text_edit.setFocus()
-
-    def create_formatting_menu(self, parent):
-        """
-        Build the toolbar's formatting tags menu: every formatting tag (the user's own included), ticked when it is
-        applied to the selection. Choosing a tag applies it, or removes it when it is ticked.
-
-        :param parent: The widget that owns the menu
-        :return: The menu, refilled each time it opens so it shows the current tags and selection
-        """
-        menu = QtWidgets.QMenu(parent)
-        menu.aboutToShow.connect(lambda: self._fill_formatting_menu(menu))
-        return menu
-
-    def _fill_formatting_menu(self, menu):
-        menu.clear()
-        applied = applied_tags(self.text_edit)
-        for tag in FormattingTags.get_html_tags():
-            if tag.get('hidden'):
-                continue
-            action = menu.addAction(tag['desc'])
-            code = tag['start tag'][1:-1]
-            if tag['end tag']:
-                action.setCheckable(True)
-                action.setChecked(code in applied)
-            action.triggered.connect(lambda _checked=False, desc=tag['desc']: self.text_edit.html_tag(desc))
-
-    def _setup_highlighter(self):
-        """
-        Replace the SpellTextEdit's default highlighter with VerseTagHighlighter.
-        """
-        if getattr(self.text_edit, 'highlighter', None):
-            # Otherwise the spelling highlighter stays attached to the document as well
-            self.text_edit.highlighter.setDocument(None)
-        highlighter = VerseTagHighlighter(self.text_edit.document())
-        if hasattr(self.text_edit, 'dictionary'):
-            highlighter.spelling_dictionary = self.text_edit.dictionary
-        self.text_edit.highlighter = highlighter
-
-    def setup_preview(self):
-        """
-        Set up the DisplayWindow for live preview. Call this after the widget is shown
-        and the display system is available.
-        """
-        if self._preview_display:
-            return
-        try:
-            from openlp.core.display.window import DisplayWindow
-            # Clean up existing items in layout
-            if self.aspect_ratio_layout.count() > 0:
-                self.aspect_ratio_layout.takeAt(0)
-            self.preview_label.hide()
-
-            # Initialize DisplayWindow.
-            self._preview_display = DisplayWindow(parent=self.preview_frame,
-                                                  can_show_startup_screen=False)
-            # Force it to act like a real display for the preview to avoid checkerboard
-            self._preview_display.is_display = True
-            self._preview_display.setWindowFlags(QtCore.Qt.WindowType.Widget)
-            self._preview_display.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground, False)
-            self._preview_display.setAutoFillBackground(False)
-            self._preview_display.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose, False)
-
-            self.aspect_ratio_layout.addWidget(self._preview_display)
-            self._preview_display.display_watcher.initialised.connect(self._on_preview_initialised)
-            # Need to manually call show since it's a child widget now
-            self._preview_display.show()
-        except Exception:
-            log.exception('Could not set up preview display')
-
-    def _on_preview_initialised(self, is_initialised):
-        """
-        Called when the preview DisplayWindow finishes loading.
-        """
-        if is_initialised:
-            # This is called from the page's JavaScript, which cannot answer until we return. Showing the slides waits
-            # for answers from it, so doing that right here would freeze OpenLP until those waits time out.
-            QtCore.QTimer.singleShot(0, self._show_first_preview)
-        else:
-            self._is_preview_ready = False
-
-    def _show_first_preview(self):
-        if not self._preview_display:
-            # The editor was closed meanwhile
-            return
-        self._is_preview_ready = True
-        self._recalculate_scale()
-        if self._current_theme_data:
-            self._preview_display.set_theme(self._current_theme_data, is_sync=False)
-        self._load_preview_slides()
-        self._update_preview()
-
-    def _on_preview_resize(self, size):
-        """
-        Handle resize events from the aspect ratio layout.
-        """
-        self._recalculate_scale(size)
-
-    def _recalculate_scale(self, size=None):
-        """
-        Calculate and set the scale for the preview display based on widget size.
-        """
-        if not self._preview_display:
-            return
-        try:
-            screen = ScreenList().current
-            display_width = screen.display_geometry.width()
-            if display_width > 0:
-                if size:
-                    preview_width = size.width()
-                else:
-                    preview_width = self._preview_display.width()
-                if preview_width > 1:
-                    ratio = preview_width / display_width
-                    self._preview_display.set_scale(ratio)
-        except Exception:
-            log.exception('Could not recalculate scale')
-
     def set_verses(self, verse_list_widget):
         """
         Populate the text editor from the verse list widget (QTableWidget).
@@ -1062,15 +463,8 @@ class InteractiveEditorWidget(QtWidgets.QWidget):
             verse_text = re.sub(r'\n\s*\n\s*\n+', '\n\n', verse_text)
 
             text_parts.append('{tag}\n{text}'.format(tag=visual_tag, text=verse_text))
-        # The form is reused, so forget the last song's slides: the preview may be ready before these are paged
-        self._slides = []
-        self.slide_list.set_slides([], self._current_theme_data, self.screen_height)
         # Formatting tags are shown as styling (bold, red, ...), not as tag text
-        self.text_edit.setPlainText('')
-        insert_tagged_text(QtGui.QTextCursor(self.text_edit.document()), '\n\n'.join(text_parts))
-        # Start at the top of the song, on its first slide
-        self.text_edit.moveCursor(QtGui.QTextCursor.MoveOperation.Start)
-        self.text_edit.setCurrentCharFormat(QtGui.QTextCharFormat())
+        self._load_text(lambda cursor: insert_tagged_text(cursor, '\n\n'.join(text_parts)))
 
     def start_first_verse(self):
         """
@@ -1132,151 +526,6 @@ class InteractiveEditorWidget(QtWidgets.QWidget):
                 return True
         return False
 
-    def closeEvent(self, event):
-        """
-        Ensure the DisplayWindow is properly cleaned up when the widget closes.
-        """
-        self.cleanup()
-        super().closeEvent(event)
-
-    def resizeEvent(self, event):
-        """
-        Recalculate the preview scale when the widget is resized.
-        """
-        super().resizeEvent(event)
-        self._recalculate_scale()
-
-    def set_theme(self, theme_name):
-        """
-        Set the theme for the preview display.
-
-        :param theme_name: The name of the theme to use
-        """
-        try:
-            from openlp.core.common.i18n import UiStrings
-            theme_manager = Registry().get('theme_manager')
-            if not theme_name or theme_name == f"<{UiStrings().Default}>":
-                theme_data = theme_manager.get_global_theme()
-            else:
-                theme_data = theme_manager.get_theme_data(theme_name)
-            self._current_theme_data = theme_data
-            # Slide size depends on the theme's font and margins
-            self._overflow_timer.start()
-            if self._preview_display and self._is_preview_ready:
-                self._preview_display.set_theme(theme_data, is_sync=False)
-                self._update_preview()
-        except Exception:
-            log.exception('Could not set theme: {name}'.format(name=theme_name))
-
-    def refresh_slides(self):
-        """
-        Rebuild the slides from the lyrics: paged the way the Renderer pages them on screen (when it is available),
-        shown in the slide list and the preview, with ``overflowChanged`` reporting the verses too long for a slide.
-        """
-        if self._is_paging or self._is_rendering:
-            # Both use OpenLP's one Renderer and run the event loop while they wait for it, so typing on can bring us
-            # back here: page again once it is done
-            self._overflow_timer.start()
-            return
-        self._is_paging = True
-        try:
-            self._refresh_slides()
-        finally:
-            self._is_paging = False
-        self._update_preview()
-
-    def _refresh_slides(self):
-        paginate = None
-        renderer = Registry().get('renderer')
-        if renderer and self._current_theme_data:
-            try:
-                renderer.set_theme(self._current_theme_data)
-                paginate = lambda text: renderer.format_slide(text, None)  # noqa: E731
-            except Exception:
-                log.exception('Could not prepare the Renderer for paging the slides')
-        try:
-            self._slides = build_slides(self.text_edit.document(), paginate)
-        except Exception:
-            log.exception('Could not page the slides; showing each part as one slide')
-            paginate = None
-            self._slides = build_slides(self.text_edit.document())
-        self.slide_list.set_slides(self._slides, self._current_theme_data, self.screen_height)
-        self._load_preview_slides()
-        if paginate:
-            overflowing = []
-            for slide in self._slides:
-                label = slide.verse_def.upper()
-                if slide.overflows and label not in overflowing:
-                    overflowing.append(label)
-            self.overflowChanged.emit(overflowing)
-        self.slidesChanged.emit()
-
-    def _load_preview_slides(self):
-        """
-        Load all slides into the preview display, or one blank slide with the theme when there are no lyrics.
-        """
-        if not self._preview_display or not self._is_preview_ready:
-            return
-        # The display renders HTML, so convert formatting tags and line breaks the way the Renderer does for live
-        # slides; a bare '\n' would otherwise collapse into a space
-        self._preview_display.load_verses(
-            [{'verse': slide.verse_def, 'text': render_tags(slide.text).replace('\n', '<br>'), 'footer': ''}
-             for slide in self._slides] or [{'verse': '', 'text': '', 'footer': ''}], is_sync=False)
-
-    def current_slide_index(self):
-        """
-        The index of the slide the cursor is in, or None when there are no slides.
-        """
-        block_number = self.text_edit.textCursor().blockNumber()
-        return slide_at_block(self._slides, find_sections(self.text_edit.document()), block_number)
-
-    def _on_cursor_changed(self):
-        """
-        Called when the cursor position changes. Debounces the preview update.
-        """
-        if self._preview_debounce_timer is not None:
-            self._preview_debounce_timer.stop()
-        self._preview_debounce_timer = QtCore.QTimer()
-        self._preview_debounce_timer.setSingleShot(True)
-        self._preview_debounce_timer.timeout.connect(self._update_preview)
-        self._preview_debounce_timer.start(PREVIEW_DEBOUNCE_MS)
-
-    def _update_preview(self):
-        """
-        Show the slide under the cursor in the preview and the slide list, and tell a linked controller.
-        """
-        if self._is_paging:
-            # The preview is updated once the slides are paged
-            return
-        if self._is_rendering:
-            # Rendering runs the event loop: catch up with what was typed meanwhile once it is done
-            self._update_pending = True
-            return
-        self._is_rendering = True
-        self._update_pending = False
-        try:
-            index = self.current_slide_index()
-            self.slide_list.select_slide(index)
-            if index is not None and self._preview_display and self._is_preview_ready:
-                self._preview_display.go_to_slide(index)
-            # Emit signal for external controllers with the overall slide index
-            theme_name = self._current_theme_data.theme_name if self._current_theme_data else ''
-            self.interactiveDataChanged.emit(self.get_verses(), theme_name, index or 0)
-        finally:
-            self._is_rendering = False
-        if self._update_pending:
-            QtCore.QTimer.singleShot(0, self._update_preview)
-
-    def _on_slide_clicked(self, index):
-        """
-        Move the cursor to the start of the slide clicked in the slide list.
-        """
-        if not 0 <= index < len(self._slides):
-            return
-        block = self.text_edit.document().findBlockByNumber(self._slides[index].blocks[0])
-        self.text_edit.setTextCursor(QtGui.QTextCursor(block))
-        self.text_edit.setFocus()
-
     def _on_insert_verse_action(self):
         """
         Insert the section chosen from a section menu (toolbar or right-click).
@@ -1335,18 +584,3 @@ class InteractiveEditorWidget(QtWidgets.QWidget):
         if not cursor.block().text():
             self.text_edit.setCurrentCharFormat(plain)
         self.text_edit.setFocus()
-
-    def cleanup(self):
-        """
-        Clean up the preview display when the widget is being destroyed.
-        """
-        self._overflow_timer.stop()
-        self._update_pending = False
-        if self._preview_debounce_timer is not None:
-            self._preview_debounce_timer.stop()
-        if self._preview_display:
-            self._preview_display.deregister_display()
-            self._preview_display.close()
-            self._preview_display.deleteLater()
-            self._preview_display = None
-            self._is_preview_ready = False

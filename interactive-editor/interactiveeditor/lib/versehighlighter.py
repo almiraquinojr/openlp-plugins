@@ -22,57 +22,31 @@
 The :mod:`~interactiveeditor.lib.versehighlighter` module provides a syntax
 highlighter for verse tag lines in the interactive song editor.
 """
-import re
-
-from PyQt5 import QtCore, QtGui
+from PyQt5 import QtGui
 
 from openlp.plugins.songs.lib import VerseType
 
+from .slidehighlighter import SlideHighlighter
 from .verselabels import TAG_COLORS, TAG_PATTERN
 
-# The optional split marker, kept on its own line in the interactive editor
-OPTIONAL_SPLIT = '[---]'
 
-
-class VerseTagHighlighter(QtGui.QSyntaxHighlighter):
+class VerseTagHighlighter(SlideHighlighter):
     """
-    Highlights verse tag lines (e.g. [Verse 1], [Chorus 1]) with colors,
-    and provides spell-check underlines on non-tag lines.
+    Also highlights verse tag lines (e.g. [Verse 1], [Chorus 1]) with colors.
     """
-    WORDS = r'(?i)[\w\']+'
-
-    def __init__(self, *args):
-        super().__init__(*args)
-        self.spelling_dictionary = None
-
     def highlightBlock(self, text):
         """
-        Highlight verse tag lines with bold + colored text, or spell-check non-tag lines.
+        Highlight verse tag lines with bold + colored text, and other lines as usual.
         """
-        text_str = str(text)
-        if text_str.strip() == OPTIONAL_SPLIT:
-            # An optional split marker line: the editor draws it as a rule, so hide the marker text itself
-            fmt = QtGui.QTextCharFormat()
-            fmt.setForeground(QtGui.QColor(0, 0, 0, 0))
-            self.setFormat(0, len(text_str), fmt)
+        match = TAG_PATTERN.match(text.strip())
+        if not match:
+            super().highlightBlock(text)
             return
-        match = TAG_PATTERN.match(text_str.strip())
-        if match:
-            verse_name = match.group(1)
-            verse_index = VerseType.from_string(verse_name)
-            color = TAG_COLORS.get(verse_index, '#009688')
-            fmt = QtGui.QTextCharFormat()
-            fmt.setFontWeight(QtGui.QFont.Weight.Bold)
-            fmt.setForeground(QtGui.QColor(color))
-            bg_color = QtGui.QColor(color)
-            bg_color.setAlpha(30)
-            fmt.setBackground(bg_color)
-            self.setFormat(0, len(text_str), fmt)
-        else:
-            if self.spelling_dictionary:
-                char_format = QtGui.QTextCharFormat()
-                char_format.setUnderlineColor(QtCore.Qt.GlobalColor.red)
-                char_format.setUnderlineStyle(QtGui.QTextCharFormat.UnderlineStyle.SpellCheckUnderline)
-                for word_object in re.finditer(self.WORDS, text_str):
-                    if not self.spelling_dictionary.check(word_object.group()):
-                        self.setFormat(word_object.start(), word_object.end() - word_object.start(), char_format)
+        color = TAG_COLORS.get(VerseType.from_string(match.group(1)), '#009688')
+        fmt = QtGui.QTextCharFormat()
+        fmt.setFontWeight(QtGui.QFont.Weight.Bold)
+        fmt.setForeground(QtGui.QColor(color))
+        bg_color = QtGui.QColor(color)
+        bg_color.setAlpha(30)
+        fmt.setBackground(bg_color)
+        self.setFormat(0, len(text), fmt)

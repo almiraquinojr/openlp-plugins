@@ -278,7 +278,7 @@ run_in_terminal $'3\n\nn\n'
 check 'not confirming a removal changes nothing' has_exactly songselect songsync
 run_in_terminal $'2\n3\n\ny\n'
 check 'it succeeds' same "$code" 0
-check 'it starts from the installed plugins' holds "$output" '2 [ ] Interactive Song Editor'
+check 'it starts from the installed plugins' holds "$output" '2 [ ] Interactive Editor'
 check 'the choice is installed' has_exactly songselect interactiveeditor
 
 echo 'Asking in windows'

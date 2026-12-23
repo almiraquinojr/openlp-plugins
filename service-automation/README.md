@@ -82,6 +82,10 @@ While the screen is blanked, the time goes on, but nothing happens at zero until
 
 ## Good to know
 
+- With a video as the background of the theme, turn on *Theme background videos come back after a hidden screen* in the
+  [Tweaks](../tweaks/README.md) plugin. Otherwise OpenLP leaves that video hidden in some cases when you hide the screen
+  and show it again.
+
 - The choices are saved in the service file. A computer without the plugin can open that file too, but loses them when it
   saves it. A countdown is a custom slide there, on which the time stands still.
 - Presentations (PowerPoint, Impress, PDF) have no *When It Ends...*, as OpenLP is not told when they end. They can be

@@ -198,3 +198,6 @@ class Advancer(QtCore.QObject, RegistryProperties):
         elif live.current_hide_mode is not None:
             # OpenLP blanks the screen when a video ends
             live.set_hide_mode(None)
+            if live.service_item.requires_media():
+                # OpenLP only shows the video of the theme for songs. The Tweaks plugin has it do so in general.
+                self.media_controller.media_unblank([live.service_item, True])

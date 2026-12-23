@@ -290,11 +290,13 @@ def scenario():
     themes.global_theme = 'moving'
     Registry().get('settings').setValue('media/media auto start', QtCore.Qt.Checked)
     live.set_hide_mode(1)
-    manager.set_item(4)
-    until(lambda: False, .5)
-    check(not live.vlc_widget.isVisible(), "the theme's video is not shown while the screen is blanked")
-    live.set_hide_mode(None)
-    check(until(lambda: live.vlc_widget.isVisible(), 1), "the theme's video is shown with the screen")
+    began, base = datetime.now(), datetime.now().replace(hour=9, minute=54, second=59)
+    scheduler.last = base
+    ending = __import__(type(scheduler).__module__.replace('schedule', 'ending'), fromlist=['x'])
+    ending.set_start(manager.service_items[1]['service_item'], None)
+    ending.set_start(manager.service_items[4]['service_item'], '09:55')
+    check(until(lambda: 'Countdown' in live_title(), 4), 'a countdown starts at its time', live_title())
+    check(until(lambda: live.vlc_widget.isVisible(), 1), "with the theme's video, though the screen was blanked")
     check(until(lambda: live.vlc_media_player.get_time() > 300, 3), 'it plays')
     Registry().get('settings').setValue('media/media auto start', QtCore.Qt.Unchecked)
     # Stopped by hand, it does not go on

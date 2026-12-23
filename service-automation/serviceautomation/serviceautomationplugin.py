@@ -41,7 +41,6 @@ from openlp.core.ui.style import is_ui_theme_dark
 from openlp.core.version import get_version
 
 from .lib.advancer import Advancer
-from .lib.blanking import VideoBlanking
 from .lib.countdown import CountdownRunner
 from .lib.ending import keep_in_service_files
 from .lib.schedule import Scheduler
@@ -83,7 +82,6 @@ class ServiceAutomationPlugin(Plugin):
         self.countdown_runner = None
         self.scheduler = None
         self.service_list = None
-        self.video_blanking = VideoBlanking()
         # UiIcons() first, as it sets qtawesome's default colour from the palette
         UiIcons()
         color = {'color': 'white'} if is_ui_theme_dark() else {}
@@ -104,7 +102,6 @@ class ServiceAutomationPlugin(Plugin):
     def initialise(self):
         super().initialise()
         if self.advancer is None:
-            self.video_blanking.start()
             self.countdown_runner = CountdownRunner()
             self.countdown_runner.start()
             advancer = Advancer(self.countdown_runner)
@@ -126,7 +123,6 @@ class ServiceAutomationPlugin(Plugin):
         self.scheduler = None
         self.advancer.stop()
         self.advancer = None
-        self.video_blanking.stop()
         self.countdown_runner.stop()
         self.countdown_runner = None
         if not self.is_active():

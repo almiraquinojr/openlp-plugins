@@ -10,6 +10,8 @@
 set -euo pipefail
 
 readonly PLUGINS='songselect interactiveeditor songsync'
+# Comes with any choice: it offers updates of the plugins in OpenLP
+readonly UPDATER=pluginupdates
 readonly MAX_BACKUPS=5
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 readonly HERE
@@ -51,6 +53,7 @@ title_of() {
         songselect) echo 'SongSelect in Your Browser' ;;
         interactiveeditor) echo 'Interactive Song Editor' ;;
         songsync) echo 'SongSync' ;;
+        "$UPDATER") echo 'Plugin Updates' ;;
     esac
 }
 
@@ -71,6 +74,7 @@ source_of() {
         songselect) echo "$HERE/../songselect/songselect" ;;
         interactiveeditor) echo "$HERE/../interactive-editor/interactiveeditor" ;;
         songsync) echo "$HERE/../songsync/songsync" ;;
+        "$UPDATER") echo "$HERE/../plugin-updates/pluginupdates" ;;
     esac
 }
 
@@ -506,20 +510,21 @@ install_plugin() {
 }
 
 apply_choice() {
-    local name
+    local name wanted=''
+    if [ -n "${chosen// /}" ]; then wanted="$chosen $UPDATER"; fi
     mkdir -p "$contrib/plugins"
     # Copy everything first, so that a full disk does not leave half a plugin
     staging=$(mktemp -d "$contrib/.openlp-plugins-new.XXXXXX")
     trap 'rm -rf "${staging:?}"' EXIT
-    for name in $chosen; do
+    for name in $wanted; do
         cp -R "$(source_of "$name")" "$staging/$name"
         find "$staging/$name" -name __pycache__ -type d -prune -exec rm -rf {} +
         find "$staging/$name" \( -name '*.pyc' -o -name .DS_Store -o -name '._*' \) -exec rm -f {} +
     done
-    for name in $PLUGINS; do
-        if contains "$chosen" "$name" && is_newer_installed "$name"; then
+    for name in $PLUGINS $UPDATER; do
+        if contains "$wanted" "$name" && is_newer_installed "$name"; then
             say "Kept: $(title_of "$name") $(version_in "$contrib/plugins/$name" "$name"), newer than in this installer"
-        elif contains "$chosen" "$name"; then
+        elif contains "$wanted" "$name"; then
             install_plugin "$name"
             say "Installed: $(title_of "$name") $(version_in "$contrib/plugins/$name" "$name")"
         elif is_installed "$name"; then
@@ -527,6 +532,8 @@ apply_choice() {
             say "Removed: $(title_of "$name")"
         fi
     done
+    # Downloaded updates, and what they replaced
+    if [ -z "$wanted" ]; then rm -rf "${contrib:?}/updates"; fi
 }
 
 show_state() {
@@ -535,7 +542,7 @@ show_state() {
     say "Data folder: $data"
     say "Settings: $settings"
     say "Backups: $backups"
-    for name in $PLUGINS; do
+    for name in $PLUGINS $UPDATER; do
         version='not installed'
         if is_installed "$name"; then version=$(version_in "$contrib/plugins/$name" "$name"); fi
         say "$(title_of "$name"): $version"
@@ -548,7 +555,7 @@ show_next_steps() {
         return
     fi
     say ''
-    say 'Start OpenLP to use the plugins.'
+    say 'Start OpenLP to use the plugins. It will tell you when there are updates.'
     if contains "$chosen" songselect; then say '- SongSelect: choose File > Import > CCLI SongSelect.'; fi
     if contains "$chosen" interactiveeditor; then
         say '- Interactive Song Editor: edit a song, and choose Interactive at the right of the tabs.'

@@ -176,7 +176,14 @@ class Advancer(QtCore.QObject, RegistryProperties):
         live = self.live_controller
         if live.service_item is None or live.service_item.unique_identifier != item.unique_identifier:
             return
-        if item.is_media():
+        self.show_live_item()
+
+    def show_live_item(self):
+        """
+        Have the live item be on the screen, and play.
+        """
+        live = self.live_controller
+        if live.service_item.is_media():
             # OpenLP waits for the play button, unless it is set to start media by itself
             if not live.media_info.is_playing and live.controller_type in self.media_controller.current_media_players:
                 self.media_controller.media_play(live)

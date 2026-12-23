@@ -19,12 +19,12 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>. #
 ##########################################################################
 """
-Auto Advance community plugin.
+Service Automation community plugin.
 
-OpenLP 3.1.x loads it from ``<data folder>/contrib/plugins/autoadvance/``, so it works with an official build without
-rebuilding OpenLP. It uses relative imports so the folder can live anywhere the loader finds it.
+OpenLP 3.1.x loads it from ``<data folder>/contrib/plugins/serviceautomation/``, so it works with an official
+build without rebuilding OpenLP. It uses relative imports so the folder can live anywhere the loader finds it.
 
-For each item of the service, the user can choose what happens when it ends, such as showing the next one.
+For each item of the service, the user can choose when it starts, and what happens when it ends.
 """
 import logging
 import re
@@ -41,6 +41,7 @@ from openlp.core.version import get_version
 
 from .lib.advancer import Advancer
 from .lib.ending import keep_in_service_files
+from .lib.schedule import Scheduler
 from .lib.servicelist import ServiceList
 
 log = logging.getLogger(__name__)
@@ -52,7 +53,7 @@ SUPPORTED_SERIES = (3, 1)
 FIRST_SUPPORTED_PATCH = 7
 
 # Settings.value() raises KeyError for unknown keys, and State reads the status while the plugin is constructed
-Settings.extend_default_settings({'auto_advance/status': PluginStatus.Active})
+Settings.extend_default_settings({'service_automation/status': PluginStatus.Active})
 
 
 def is_supported(version):
@@ -68,23 +69,26 @@ def is_supported(version):
     return (major, minor) == SUPPORTED_SERIES and patch >= FIRST_SUPPORTED_PATCH
 
 
-class AutoAdvancePlugin(Plugin):
+class ServiceAutomationPlugin(Plugin):
     """
-    Goes on by itself when an item of the service ends.
+    Starts items of the service by itself: at a time, or when another one ends.
     """
     def __init__(self):
-        super().__init__('auto_advance', version=__version__)
+        super().__init__('service_automation', version=__version__)
         self.weight = -1
         self.advancer = None
+        self.scheduler = None
         self.service_list = None
         # UiIcons() first, as it sets qtawesome's default colour from the palette
         UiIcons()
-        self.icon_path = qta.icon('mdi.skip-next-circle-outline', **({'color': 'white'} if is_ui_theme_dark() else {}))
+        color = {'color': 'white'} if is_ui_theme_dark() else {}
+        self.icon_path = qta.icon('mdi.skip-next-circle-outline', **color)
+        self.start_icon = qta.icon('mdi.clock-start', **color)
         self.icon = self.icon_path
         # The State name must match the Registry key, which RegistryBase derives from the class name
-        # (AutoAdvancePlugin -> 'auto_advance_plugin')
-        State().add_service('auto_advance', self.weight, is_plugin=True)
-        State().update_pre_conditions('auto_advance', self.check_pre_conditions())
+        # (ServiceAutomationPlugin -> 'service_automation_plugin')
+        State().add_service('service_automation', self.weight, is_plugin=True)
+        State().update_pre_conditions('service_automation', self.check_pre_conditions())
         if self.check_pre_conditions():
             keep_in_service_files()
 
@@ -97,8 +101,10 @@ class AutoAdvancePlugin(Plugin):
             advancer = Advancer()
             advancer.start()
             self.advancer = advancer
-            self.service_list = ServiceList(self.icon, advancer.on_live_changed)
+            self.service_list = ServiceList(self.icon, self.start_icon, advancer.on_live_changed)
             self.service_list.add()
+            self.scheduler = Scheduler(advancer)
+            self.scheduler.start()
 
     def finalise(self):
         """
@@ -107,6 +113,8 @@ class AutoAdvancePlugin(Plugin):
         super().finalise()
         if self.advancer is None:
             return
+        self.scheduler.stop()
+        self.scheduler = None
         self.advancer.stop()
         self.advancer = None
         if not self.is_active():
@@ -114,14 +122,15 @@ class AutoAdvancePlugin(Plugin):
 
     @staticmethod
     def about():
-        return translate('AutoAdvancePlugin', '<strong>Auto Advance</strong><br />Goes on by itself when an item of '
-                         'the service ends, for example to a welcome image after a video. Right-click an item in the '
-                         'service and choose <em>When It Ends</em>.')
+        return translate('ServiceAutomationPlugin', '<strong>Service Automation</strong><br />Starts items of the '
+                         'service by itself: at a time, or when another one ends, such as a welcome image after a '
+                         'video. Right-click an item in the service and choose <em>Start at Time of Day</em> '
+                         'or <em>When It Ends</em>.')
 
     def set_plugin_text_strings(self):
         """
         The names OpenLP shows for the plugin.
         """
-        name = translate('AutoAdvancePlugin', 'Auto Advance')
+        name = translate('ServiceAutomationPlugin', 'Service Automation')
         self.text_strings[StringContent.Name] = {'singular': name, 'plural': name}
         self.text_strings[StringContent.VisibleName] = {'title': name}

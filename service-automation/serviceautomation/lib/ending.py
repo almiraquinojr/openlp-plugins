@@ -19,17 +19,20 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>. #
 ##########################################################################
 """
-What happens when a service item ends, and keeping that in the service file.
+What happens when a service item ends, when it starts, and keeping both in the service file.
 """
 import logging
+import re
 import uuid
 
 from openlp.core.lib.serviceitem import ServiceItem
 
 log = logging.getLogger(__name__)
 
-# The attribute of a ServiceItem, and the key in the service file. Do not change it once released.
+# The attributes of a ServiceItem, and the keys in the service file. Do not change them once released.
 KEY = 'auto_advance'
+START_KEY = 'auto_start_at'
+TIME = re.compile(r'([01]\d|2[0-3]):[0-5]\d')
 MAX_SECONDS = 3600
 
 
@@ -114,10 +117,25 @@ def ensure_ending(item):
     return get_ending(item)
 
 
+def get_start(item):
+    """
+    :return: The time at which the item starts by itself, such as '09:55', or None.
+    """
+    return getattr(item, START_KEY, None)
+
+
+def set_start(item, start):
+    """
+    :param item: The ``ServiceItem``.
+    :param start: The time, such as '09:55'. Anything else is no time, as it can come from a service file.
+    """
+    setattr(item, START_KEY, start if isinstance(start, str) and TIME.fullmatch(start) else None)
+
+
 def keep_in_service_files():
     """
-    Have service items save and load their ending, and keep it when they are edited. This stays when the plugin is set
-    to inactive, or saving a service would lose what was chosen.
+    Have service items save and load their ending and start, and keep them when they are edited. This stays when the
+    plugin is set to inactive, or saving a service would lose what was chosen.
     """
     if hasattr(ServiceItem.get_service_repr, KEY):
         return
@@ -129,15 +147,20 @@ def keep_in_service_files():
         ending = get_ending(self)
         if ending is not None:
             data['header'][KEY] = ending.to_dict()
+        if get_start(self) is not None:
+            data['header'][START_KEY] = get_start(self)
         return data
 
     def set_from_service(self, service_item, *args, **kwargs):
         original_load(self, service_item, *args, **kwargs)
-        setattr(self, KEY, Ending.from_dict(service_item['serviceitem']['header'].get(KEY)))
+        header = service_item['serviceitem']['header']
+        setattr(self, KEY, Ending.from_dict(header.get(KEY)))
+        set_start(self, header.get(START_KEY))
 
     def merge(self, other):
         original_merge(self, other)
         setattr(self, KEY, get_ending(other))
+        set_start(self, get_start(other))
 
     setattr(get_service_repr, KEY, True)
     ServiceItem.get_service_repr = get_service_repr

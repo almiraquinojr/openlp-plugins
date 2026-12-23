@@ -657,8 +657,7 @@ begin
   if WizardIsComponentSelected('interactiveeditor') then
     Text := Text + #13#10 + #13#10 + 'Interactive Editor: edit a song or custom slides, and choose Interactive at the top right.';
   if WizardIsComponentSelected('songsync') then
-    Text := Text + #13#10 + #13#10 + 'SongSync, the first time: set it to Active in Settings > Manage Plugins, then ' +
-      'enter the server in Settings > Configure OpenLP > SongSync.';
+    Text := Text + #13#10 + #13#10 + 'SongSync, the first time: enter the server in Settings > Configure OpenLP > SongSync.';
   if WizardIsComponentSelected('wpsoffice') then
     Text := Text + #13#10 + #13#10 + 'WPS Office: set Presentations to Active in Settings > Manage Plugins.';
   if WizardIsComponentSelected('autoadvance') then

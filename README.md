@@ -90,6 +90,7 @@ With OpenLP closed:
   Office, which must be installed and closed. The show is on the screen for some seconds.
 - `pwsh installer\installer-test.ps1` checks the Windows installer in a temporary folder.
 - `bash installer/install-test.sh` does so for the macOS and Linux installer. It needs one of those, or WSL.
+  GitHub only runs it on Linux: after changing `install.sh`, run it on a Mac too.
 - `.venv\Scripts\python installer\release_info_test.py` checks when a release is made.
 
 To build the Windows installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php)

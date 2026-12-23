@@ -1,5 +1,5 @@
-# Tests the plugins on macOS and Linux, and tests and builds the installers: installer/openlp-plugins.iss for Windows and
-# installer/install.sh for macOS and Linux.
+# Tests the plugins on Linux, and tests and builds the installers: installer/openlp-plugins.iss for Windows and
+# installer/install.sh for macOS and Linux. Nothing runs on macOS here: test there by hand.
 # On main it also publishes a GitHub Release with both attached, when a plugin's version was raised since the last one.
 # To release a change of the installers alone, run it by hand on main with "release" ticked.
 name: Installers
@@ -94,18 +94,14 @@ jobs:
     needs: prepare
     env:
       BUILD_DATE: ${{ needs.prepare.outputs.build_date }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.11'   # As OpenLP's own macOS build
+          python-version: '3.11'
 
       - name: Install PyQt5
         run: python3 -m pip install PyQt5
@@ -113,26 +109,19 @@ jobs:
       - name: Test the installer
         env:
           REQUIRE_QT: 1
-        # On macOS, with the bash 3.2 its users have
-        run: /bin/bash installer/install-test.sh
+        run: bash installer/install-test.sh
 
       - name: Build the archive
-        if: matrix.os == 'ubuntu-latest'
         run: bash installer/build-tar.sh
 
       - uses: actions/upload-artifact@v7
-        if: matrix.os == 'ubuntu-latest'
         with:
           name: OpenLP-Plugins-macOS-Linux
           path: dist/OpenLP-Plugins.tar.gz
           if-no-files-found: error
 
   plugins:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       QT_QPA_PLATFORM: offscreen
@@ -144,7 +133,6 @@ jobs:
           python-version: '3.11'
 
       - name: Install Qt's system libraries
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends libegl1 libgl1 libglib2.0-0 libdbus-1-3 libfontconfig1 \

@@ -279,7 +279,28 @@ def scenario():
     manager.set_item(3)
     media.media_play(live)
     until(lambda: live.vlc_media_player.get_time() > 500, 5)
+    # A countdown that starts while the screen is blanked, with a video as the theme's background
+    theme = Theme()
+    theme.theme_name = 'moving'
+    theme.background_type = 'video'
+    theme.background_source = video
+    theme.background_filename = themes.theme_path / 'moving' / video.name
+    themes.save_theme(theme)
+    themes.load_themes()
+    themes.global_theme = 'moving'
+    Registry().get('settings').setValue('media/media auto start', QtCore.Qt.Checked)
+    live.set_hide_mode(1)
+    manager.set_item(4)
+    until(lambda: False, .5)
+    check(not live.vlc_widget.isVisible(), "the theme's video is not shown while the screen is blanked")
+    live.set_hide_mode(None)
+    check(until(lambda: live.vlc_widget.isVisible(), 1), "the theme's video is shown with the screen")
+    check(until(lambda: live.vlc_media_player.get_time() > 300, 3), 'it plays')
+    Registry().get('settings').setValue('media/media auto start', QtCore.Qt.Unchecked)
     # Stopped by hand, it does not go on
+    manager.set_item(3)
+    media.media_play(live)
+    until(lambda: live.vlc_media_player.get_time() > 500, 5)
     media.on_media_stop()
     until(lambda: False, 2)
     check(not live.media_info.is_playing, 'it stays stopped')

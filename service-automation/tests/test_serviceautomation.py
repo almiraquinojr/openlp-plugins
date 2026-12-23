@@ -96,7 +96,14 @@ class MediaController(QtCore.QObject):
         super().__init__()
         self.live = live
         self.current_media_players = {'live': None}
+        self.told = []
         self.vlc_live_media_stop.connect(self.stop)
+
+    def media_blank(self, message):
+        self.told.append(('blank', message))
+
+    def media_unblank(self, message):
+        self.told.append(('unblank', message))
 
     def media_play(self, live):
         live.media_info.is_playing = True
@@ -885,3 +892,14 @@ def test_switching_off_removes_the_button(openlp):
     assert 'addCountdown' not in toolbar.actions and openlp.plugin.countdown_runner is None
     openlp.plugin.toggle_status(PluginStatus.Active)
     assert 'addCountdown' in toolbar.actions
+
+
+@pytest.mark.parametrize('name', ['custom', 'bibles'])
+def test_theme_video_follows_the_screen(openlp, name):
+    # What OpenLP's live controller does when the screen is blanked and shown
+    openlp.registry.execute(f'{name}_blank', ['item', True, HideMode.Blank])
+    openlp.registry.execute(f'{name}_unblank', ['item', True])
+    assert openlp.media.told == [('blank', ['item', True, HideMode.Blank]), ('unblank', ['item', True])]
+    openlp.plugin.toggle_status(PluginStatus.Inactive)
+    openlp.registry.execute(f'{name}_unblank', ['item', True])
+    assert len(openlp.media.told) == 2

@@ -31,7 +31,7 @@ from openlp.core.display.render import remove_tags
 from openlp.plugins.songs.lib import VerseType
 from openlp.plugins.songs.lib.openlyricsxml import SongXML
 
-from .browserkeys import IS_SUPPORTED
+from .browserkeys import IS_SUPPORTED, keep_inactive
 
 # Where a verse is split over slides: [---], or [--}{--] for a split that is only used when needed
 SLIDE_SPLIT = re.compile(r'\s*\[--(?:-|\}\{--)\]\s*')
@@ -161,6 +161,10 @@ class LyricsWindow(QtWidgets.QWidget):
     def is_placed(self):
         """Whether the window has been shown, so that its place is worth remembering."""
         return self._is_placed
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        keep_inactive(int(self.winId()))
 
     def closeEvent(self, event):
         super().closeEvent(event)

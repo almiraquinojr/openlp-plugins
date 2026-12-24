@@ -60,4 +60,4 @@ sees your CCLI password and makes no network requests itself.
 
 The window for missing numbers watches the clipboard while it is open, and only uses links and pages of songs on
 SongSelect. It reads the details from the copied text, and does not open or read any page itself. *Copy Page*
-and *Copy Link* only press keys, and only when a browser is the active window.
+and *Copy Link* only press keys, and only in a browser's window.

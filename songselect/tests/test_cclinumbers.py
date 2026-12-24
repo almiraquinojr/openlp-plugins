@@ -493,20 +493,39 @@ def test_filter(dialog, manager):
 
 # Copying for the user
 
-@pytest.mark.parametrize('program, letters, pressed', [
-    ('chrome.exe', COPY_PAGE, 'AC'), ('firefox.exe', COPY_LINK, 'LC'), ('winword.exe', COPY_PAGE, None),
-    ('', COPY_PAGE, None)])
-def test_keys_only_go_to_a_browser(program, letters, pressed):
-    with patch.object(browserkeys, 'IS_SUPPORTED', True), \
-            patch.object(browserkeys, 'active_program', return_value=program), \
-            patch.object(browserkeys, 'send_keys', return_value=True) as send_keys:
-        assert browserkeys.copy_in_browser(letters) is bool(pressed)
-    if pressed:
-        first, second = map(ord, pressed)
-        send_keys.assert_called_once_with([(0x11, True), (first, True), (first, False), (second, True),
-                                           (second, False), (0x11, False)])
-    else:
-        send_keys.assert_not_called()
+@pytest.fixture
+def pressed(qapp):
+    """The keys that are pressed with Ctrl, which is let go each time. Letters, and otherwise key codes"""
+    pressed = []
+
+    def send_keys(keys):
+        key = keys[1][0]
+        assert keys == [(0x11, True), (key, True), (key, False), (0x11, False)]
+        pressed.append(chr(key) if key != browserkeys.KEY_F6 else 'F6')
+    with patch.object(browserkeys, 'IS_SUPPORTED', True), patch.object(browserkeys, 'KEY_DELAY', 5), \
+            patch.object(browserkeys, 'send_keys', side_effect=send_keys):
+        yield pressed
+
+
+@pytest.mark.parametrize('program, keys, expected', [
+    ('chrome.exe', COPY_PAGE, ['F6', 'A', 'C']), ('firefox.exe', COPY_PAGE, ['A', 'C']),
+    ('chrome.exe', COPY_LINK, ['L', 'C'])])
+def test_keys_in_a_browser(pressed, qtbot, program, keys, expected):
+    with patch.object(browserkeys, 'active_program', return_value=program):
+        assert browserkeys.copy_in_browser(keys)
+        qtbot.waitUntil(lambda: len(pressed) == len(expected), timeout=2000)
+    assert pressed == expected
+
+
+def test_keys_only_go_to_a_browser(pressed, qtbot):
+    with patch.object(browserkeys, 'activate_browser', return_value=False):
+        assert not browserkeys.copy_in_browser(COPY_PAGE)
+    # The user goes to another program just after the click
+    with patch.object(browserkeys, 'activate_browser', return_value=True), \
+            patch.object(browserkeys, 'active_program', return_value='winword.exe'):
+        assert browserkeys.copy_in_browser(COPY_PAGE)
+        qtbot.wait(60)
+    assert pressed == []
 
 
 def test_keys_on_other_systems():

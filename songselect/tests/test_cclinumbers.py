@@ -569,3 +569,24 @@ def test_page_button_copies_the_address(dialog, manager, press_keys, qtbot):
     # Copying it again by hand works
     copy(104, 'first')
     assert number_of(manager, 'First') == '104'
+
+
+# What is missing
+
+def test_missing_details(dialog, manager):
+    label = dialog.lyrics_window.missing_label
+    assert label.text() == 'Missing: CCLI number, copyright'
+    # The line is right while the user is asked about the authors
+    copy_text(page(111, 'First', 'Ann One'))
+    assert current(dialog) == 'First' and label.text() == 'Nothing is missing'
+    dialog.keep_authors_button.click()
+    assert current(dialog) == 'Second' and label.text() == 'Missing: CCLI number, copyright, authors'
+    copy(112, 'second')
+    dialog.song_list.setCurrentItem(dialog.song_list.topLevelItem(1))
+    assert label.text() == 'Missing: copyright, authors'
+
+
+def test_unknown_author_is_missing(manager):
+    song = Song(ccli_number='1', copyright='Mine')
+    song.add_author(Author(display_name='Author Unknown'), '')
+    assert CcliNumbersDialog.missing_text(song) == 'Missing: authors'

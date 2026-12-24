@@ -76,6 +76,13 @@ class LyricsWindow(QtWidgets.QWidget):
         self.authors_label.setTextFormat(QtCore.Qt.PlainText)
         self.authors_label.setWordWrap(True)
         layout.addWidget(self.authors_label)
+        self.missing_label = QtWidgets.QLabel(self)
+        self.missing_label.setTextFormat(QtCore.Qt.PlainText)
+        self.missing_label.setWordWrap(True)
+        font = self.missing_label.font()
+        font.setBold(True)
+        self.missing_label.setFont(font)
+        layout.addWidget(self.missing_label)
         self.lyrics_edit = QtWidgets.QTextEdit(self)
         self.lyrics_edit.setReadOnly(True)
         layout.addWidget(self.lyrics_edit, 1)
@@ -113,16 +120,26 @@ class LyricsWindow(QtWidgets.QWidget):
         buttons.addWidget(self.skip_button)
         layout.addLayout(buttons)
 
-    def show_song(self, title, authors, lyrics):
+    def show_song(self, title, authors, missing, lyrics):
         """
         Show another song.
 
         :param lyrics: The lyrics as HTML.
         """
         self.setWindowTitle(title)
+        self.show_details(authors, missing)
+        self.lyrics_edit.setHtml(lyrics)
+
+    def show_details(self, authors, missing):
+        """
+        Show the details of the song above its lyrics.
+
+        :param authors: The names of its authors.
+        :param missing: Which details it does not have.
+        """
         self.authors_label.setText(authors)
         self.authors_label.setVisible(bool(authors))
-        self.lyrics_edit.setHtml(lyrics)
+        self.missing_label.setText(missing)
 
     def show_status(self, text, needs_confirmation, asks_authors):
         """

@@ -40,8 +40,9 @@ later 3.1.x**; on any other version it disables itself.
 
 - The list can also show the songs without a copyright, or all songs, to check their authors.
 - The lyrics of the selected song are in a small window that stays on top of the browser, to compare them with the song
-  on SongSelect. It can be moved and resized, and has *Title Only*, *Skip Song* and *Use It Anyway* too. Close it, or untick *Show the
-  lyrics on top of the browser*, to do without.
+  on SongSelect. It also tells which details the song is missing: the CCLI number, copyright or authors. It can be moved
+  and resized, and has *Title Only*, *Skip Song* and *Use It Anyway* too. Close it, or untick *Show the lyrics on top of
+  the browser*, to do without.
 - When the title is not like the song's, or the song has another number or another song has this one, nothing is saved
   until you press *Use It Anyway*.
 - To correct a number, select the song again and copy the right one. The lyrics, and a copyright that is there, are never

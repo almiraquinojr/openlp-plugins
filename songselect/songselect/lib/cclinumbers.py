@@ -190,6 +190,11 @@ def author_names(song):
     return list(dict.fromkeys(author.display_name for author in song.authors))
 
 
+def has_authors(song):
+    """Whether a song has authors. OpenLP gives a song without any an unknown one."""
+    return not set(author_names(song)) <= {SongStrings().AuthorUnknown}
+
+
 def has_other_authors(song, names):
     """
     Whether SongSelect's authors are not the ones OpenLP has. Their order, accents and capitals do not matter.
@@ -235,7 +240,7 @@ def save_details(manager, song_id, details):
     song.ccli_number = details.ccli_number
     if details.copyright and not (song.copyright or '').strip():
         song.copyright = details.copyright
-    if details.authors and set(author_names(song)) <= {SongStrings().AuthorUnknown}:
+    if details.authors and not has_authors(song):
         _set_authors(manager, song, details.authors)
     return manager.save_object(song)
 

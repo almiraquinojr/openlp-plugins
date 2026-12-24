@@ -31,9 +31,9 @@ from openlp.core.common.registry import Registry
 from openlp.plugins.songs.lib.db import Song
 
 from .browserkeys import COPY_LINK, COPY_PAGE, copy_in_browser
-from .cclinumbers import (ALL_SONGS, WITHOUT_NUMBER, WITHOUT_NUMBER_OR_COPYRIGHT, author_names, has_other_authors,
-                          is_same_title, other_song_with_number, read_link, read_page, save_authors, save_details,
-                          search_url, songs_to_check)
+from .cclinumbers import (ALL_SONGS, WITHOUT_NUMBER, WITHOUT_NUMBER_OR_COPYRIGHT, author_names, has_authors,
+                          has_other_authors, is_same_title, other_song_with_number, read_link, read_page,
+                          save_authors, save_details, search_url, songs_to_check)
 from .lyricswindow import LyricsWindow, lyrics_html
 
 log = logging.getLogger(__name__)
@@ -224,10 +224,27 @@ class CcliNumbersDialog(QtWidgets.QDialog):
             # The user is in the browser: flash OpenLP in the taskbar
             QtWidgets.QApplication.alert(self)
 
-    def on_song_changed(self, current, _previous):
+    @staticmethod
+    def missing_text(song):
+        """
+        What a song does not have yet of the details that SongSelect has.
+        """
+        missing = []
+        if not (song.ccli_number or '').strip():
+            missing.append(translate('SongSelectPlugin', 'CCLI number'))
+        if not (song.copyright or '').strip():
+            missing.append(translate('SongSelectPlugin', 'copyright'))
+        if not has_authors(song):
+            missing.append(translate('SongSelectPlugin', 'authors'))
+        if not missing:
+            return translate('SongSelectPlugin', 'Nothing is missing')
+        return translate('SongSelectPlugin', 'Missing: {details}').format(details=', '.join(missing))
+
+    def on_song_changed(self, _current, _previous):
         song = self._current_song()
         if song is not None:
-            self.lyrics_window.show_song(song.title, current.text(1), lyrics_html(song))
+            self.lyrics_window.show_song(song.title, ', '.join(author_names(song)), self.missing_text(song),
+                                         lyrics_html(song))
         # What was asked was about the song selected before
         if self._held is not None or self._new_authors is not None:
             self.show_status(self.songs_left_text())
@@ -359,6 +376,7 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         self._done.add(item.data(0, QtCore.Qt.UserRole))
         song = self._current_song()
         self.show_song(item, song)
+        self.lyrics_window.show_details(item.text(1), self.missing_text(song))
         if has_other_authors(song, details.authors):
             self.show_status(translate(
                 'SongSelectPlugin', 'Saved {number} to "{title}". Its authors are different.\nYours: {yours}\n'

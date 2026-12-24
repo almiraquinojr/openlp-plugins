@@ -382,13 +382,37 @@ def test_confirm_in_lyrics_window(dialog, manager):
 
 
 def test_lyrics_window_can_be_closed(dialog, settings):
+    """It is back the next time, unless the user turns it off with the check box"""
     dialog.search_button.click()
     dialog.lyrics_window.closed.emit()
-    assert dialog.lyrics_window.isHidden() and settings.value('songselect/show lyrics') is False
+    assert dialog.lyrics_window.isHidden() and not dialog.lyrics_check_box.isChecked()
+    assert settings.value('songselect/show lyrics') is True
     dialog.search_button.click()
     assert dialog.lyrics_window.isHidden()
     dialog.lyrics_check_box.click()
     assert dialog.lyrics_window.isVisible()
+    dialog.lyrics_check_box.click()
+    assert dialog.lyrics_window.isHidden() and settings.value('songselect/show lyrics') is False
+
+
+def test_lyrics_window_does_not_grow_for_hidden_buttons(dialog):
+    dialog.search_button.click()
+    window = dialog.lyrics_window
+    width = window.width()
+    window.show_status('Saved', False, True)
+    QtWidgets.QApplication.processEvents()
+    assert window.width() == max(width, window.minimumSizeHint().width())
+
+
+def test_lyrics_window_stays_on_the_screen(dialog):
+    """Buttons can be wider in another language"""
+    dialog.search_button.click()
+    window = dialog.lyrics_window
+    width = window.width()
+    window.new_authors_button.setText('W' * 25)
+    window.show_status('Saved', False, True)
+    assert window.width() > width
+    assert window.frameGeometry().right() <= window.screen().availableGeometry().right()
 
 
 def test_lyrics_window_place_is_remembered(dialog, manager, settings):

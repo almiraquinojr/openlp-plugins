@@ -161,7 +161,7 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         self.lyrics_window.copy_link_button.clicked.connect(lambda: self.copy_in_browser(COPY_LINK))
         self.lyrics_window.title_button.clicked.connect(lambda: self.search(title_only=True))
         self.lyrics_window.skip_button.clicked.connect(self.on_skip_clicked)
-        self.lyrics_window.closed.connect(lambda: self.lyrics_check_box.setChecked(False))
+        self.lyrics_window.closed.connect(self.on_lyrics_closed)
 
     def load_songs(self):
         self.song_list.blockSignals(True)
@@ -257,6 +257,15 @@ class CcliNumbersDialog(QtWidgets.QDialog):
             self.show_lyrics()
         else:
             self.lyrics_window.hide()
+
+    def on_lyrics_closed(self):
+        """
+        Keep the lyrics away until this window is opened again. Only the check box turns them off for good.
+        """
+        self.lyrics_check_box.blockSignals(True)
+        self.lyrics_check_box.setChecked(False)
+        self.lyrics_check_box.blockSignals(False)
+        self.lyrics_window.hide()
 
     def show_lyrics(self):
         """

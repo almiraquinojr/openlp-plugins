@@ -30,8 +30,8 @@ from openlp.core.common.i18n import translate
 from openlp.core.common.registry import Registry
 from openlp.plugins.songs.lib.db import Song
 
-from .browserkeys import COPY_LINK, COPY_PAGE, copy_in_browser
-from .cclinumbers import (ALL_SONGS, WITHOUT_NUMBER, WITHOUT_NUMBER_OR_COPYRIGHT, author_names, has_authors,
+from .browserkeys import COPY_LINK, COPY_PAGE, BrowserTab, copy_in_browser
+from .cclinumbers import (ALL_SONGS, WEBSITE, WITHOUT_NUMBER, WITHOUT_NUMBER_OR_COPYRIGHT, author_names, has_authors,
                           has_other_authors, is_same_title, other_song_with_number, read_link, read_page,
                           save_authors, save_details, search_url, songs_to_check)
 from .lyricswindow import LyricsWindow, lyrics_html
@@ -72,6 +72,8 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         self.copy_timer.setSingleShot(True)
         self.copy_timer.setInterval(COPY_TIME)
         self.copy_timer.timeout.connect(self.on_nothing_copied)
+        self.browser_tab = BrowserTab(self, WEBSITE)
+        self.browser_tab.failed.connect(self.open_new_tab)
         self.lyrics_window = LyricsWindow(self)
         self.setup_ui()
         self.load_songs()
@@ -275,12 +277,19 @@ class CcliNumbersDialog(QtWidgets.QDialog):
             return
         song = self._current_song()
         url = search_url(item.text(0), author_names(song) if song and not title_only else ())
+        if not self.browser_tab.open(url):
+            self.open_new_tab(url)
+        self.show_lyrics()
+
+    def open_new_tab(self, url):
+        """
+        Open a page in a new tab, for when SongSelect is not in the one that is open.
+        """
         if not QtGui.QDesktopServices.openUrl(QtCore.QUrl(url)):
             QtWidgets.QMessageBox.warning(
                 self, self.windowTitle(),
                 translate('SongSelectPlugin', 'The browser could not be opened. Go to {url} yourself: what you '
                                               'copy is still used.').format(url=url))
-        self.show_lyrics()
 
     def select_next(self):
         """
@@ -306,6 +315,9 @@ class CcliNumbersDialog(QtWidgets.QDialog):
 
         :param what: COPY_PAGE or COPY_LINK.
         """
+        if self.browser_tab.is_busy:
+            # The page is about to change
+            return
         if copy_in_browser(what):
             self._copying = what
             self.copy_timer.start()
@@ -321,6 +333,9 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         """
         Use what was copied, if it is the link or the page of a song on SongSelect.
         """
+        if self.browser_tab.is_busy:
+            # That was not the user
+            return
         text = self.clipboard.text()
         details = read_link(text) or read_page(text)
         item = self.song_list.currentItem()
@@ -428,6 +443,7 @@ class CcliNumbersDialog(QtWidgets.QDialog):
     def done(self, result):
         self.copy_timer.stop()
         self.clipboard.dataChanged.disconnect(self.on_clipboard_changed)
+        self.browser_tab.cancel()
         if self.lyrics_window.is_placed:
             self.settings.setValue('songselect/lyrics window', self.lyrics_window.saveGeometry())
         self.lyrics_window.hide()

@@ -19,19 +19,21 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>. #
 ##########################################################################
 """
-Pressing the keys that copy in the browser, for the user. Only on Windows, and only in a browser's window.
+Pressing keys in the browser for the user: to copy, and to go to another page in the same tab. Only on Windows, and only
+in a browser's window.
 """
 import ctypes
 import os
 import sys
 
-from PyQt5 import QtCore
+from PyQt5 import QtCore, QtWidgets
 
 IS_SUPPORTED = sys.platform == 'win32'
 CHROMIUM_BROWSERS = ('chrome.exe', 'msedge.exe', 'brave.exe', 'opera.exe', 'vivaldi.exe', 'chromium.exe', 'arc.exe')
 BROWSERS = CHROMIUM_BROWSERS + ('firefox.exe', 'librewolf.exe', 'waterfox.exe', 'zen.exe')
 
 KEY_CONTROL = 0x11
+KEY_ENTER = 0x0d
 KEY_F6 = 0x75
 # With Ctrl: select everything and copy it, or go to the address bar, which selects the address, and copy that
 COPY_PAGE = (ord('A'), ord('C'))
@@ -160,9 +162,10 @@ def press_with_control(key):
     Press Ctrl with a key, if a browser is still active.
 
     :param key: The virtual key code.
+    :return: Whether it was pressed.
     """
-    if active_program() in BROWSERS:
-        send_keys([(KEY_CONTROL, True), (key, True), (key, False), (KEY_CONTROL, False)])
+    return active_program() in BROWSERS and send_keys(
+        [(KEY_CONTROL, True), (key, True), (key, False), (KEY_CONTROL, False)])
 
 
 def copy_in_browser(keys):
@@ -180,3 +183,98 @@ def copy_in_browser(keys):
     for number, key in enumerate(keys):
         QtCore.QTimer.singleShot(KEY_DELAY * (number + 1), lambda key=key: press_with_control(key))
     return True
+
+
+class BrowserTab(QtCore.QObject):
+    """
+    Goes to a page in the tab that is open in the browser, if that is one of the same website. Any other tab is left
+    alone. It uses the clipboard, to read the tab's address and to paste the new one, and puts back what was there.
+    """
+    # The page has to be opened in another way: the tab is of another website, or the browser is not there anymore
+    failed = QtCore.pyqtSignal(str)
+
+    def __init__(self, parent, website):
+        """
+        :param website: What the address of a tab has to start with.
+        """
+        super().__init__(parent)
+        self.website = website
+        self.clipboard = QtWidgets.QApplication.clipboard()
+        self.is_busy = False
+        self._url = None
+        self._next_url = None
+        self._old_contents = None
+
+    def open(self, url):
+        """
+        Go to a page. When this is still busy with another one, that is done first.
+
+        :return: Whether there is a browser to try it in. :attr:`failed` tells if it does not work after all.
+        """
+        if self.is_busy:
+            self._next_url = url
+            return True
+        if not IS_SUPPORTED or not activate_browser():
+            return False
+        self.is_busy = True
+        self._url = url
+        contents = self.clipboard.mimeData()
+        self._old_contents = QtCore.QMimeData()
+        for mime_type in contents.formats():
+            self._old_contents.setData(mime_type, contents.data(mime_type))
+        # An address that was copied before must not be taken for that of this tab
+        self.clipboard.clear()
+        self._then(self._go_to_address_bar)
+        return True
+
+    def _then(self, step):
+        # Nothing more once it is cancelled
+        QtCore.QTimer.singleShot(KEY_DELAY, lambda: self.is_busy and step())
+
+    def cancel(self):
+        """
+        Stop, and put the clipboard back.
+        """
+        if self.is_busy:
+            self.is_busy = False
+            self.clipboard.setMimeData(self._old_contents)
+
+    def _go_to_address_bar(self):
+        if press_with_control(COPY_LINK[0]):
+            self._then(self._copy_address)
+        else:
+            self._finish(False)
+
+    def _copy_address(self):
+        if press_with_control(COPY_LINK[1]):
+            self._then(self._paste_address)
+        else:
+            self._finish(False)
+
+    def _paste_address(self):
+        if not self.clipboard.text().startswith(self.website):
+            self._finish(False)
+            return
+        self.clipboard.setText(self._url)
+        if press_with_control(ord('V')):
+            self._then(self._press_enter)
+        else:
+            self._finish(False)
+
+    def _press_enter(self):
+        is_pressed = active_program() in BROWSERS and send_keys([(KEY_ENTER, True), (KEY_ENTER, False)])
+        self._finish(is_pressed)
+
+    def _finish(self, is_open):
+        self.clipboard.setMimeData(self._old_contents)
+        self._old_contents = None
+        url, next_url = self._url, self._next_url
+        self._url = self._next_url = None
+        # Putting the clipboard back is not the user copying something: that is told right away or in the next event
+        QtWidgets.QApplication.processEvents(QtCore.QEventLoop.ExcludeUserInputEvents)
+        self.is_busy = False
+        if next_url is not None:
+            if not self.open(next_url):
+                self.failed.emit(next_url)
+        elif not is_open:
+            self.failed.emit(url)

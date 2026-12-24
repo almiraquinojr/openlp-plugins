@@ -33,7 +33,8 @@ from openlp.core.common.i18n import get_natural_key
 from openlp.plugins.songs.lib.db import Author, Song
 from openlp.plugins.songs.lib.ui import SongStrings
 
-SEARCH_URL = 'https://songselect.ccli.com/search/results?search={words}'
+WEBSITE = 'https://songselect.ccli.com/'
+SEARCH_URL = WEBSITE + 'search/results?search={words}'
 # More authors only make it likelier that one is wrong, which hides the right song
 MAX_SEARCH_AUTHORS = 2
 # The whole text has to be the link: other text on the clipboard is none of our business

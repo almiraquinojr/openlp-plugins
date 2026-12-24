@@ -33,6 +33,9 @@ later 3.1.x**; on any other version it disables itself.
 3. The number is saved to the selected song, and the search for the next one opens. Untick *Search for the next song when
    a number is saved* to go on yourself, and press *Skip Song* for a song that SongSelect does not have.
 
+- The lyrics of the selected song are in a small window that stays on top of the browser, to compare them with the song
+  on SongSelect. It can be moved and resized, and has *Skip Song* and *Use It Anyway* too. Close it, or untick *Show the
+  lyrics on top of the browser*, to do without.
 - When the link's title is not like the song's, or another song has the number already, nothing is saved until you press
   *Use It Anyway*.
 - To correct a number, select the song again and copy the right link. Only the CCLI number is changed.

@@ -27,13 +27,17 @@ import pytest
 from PyQt5 import QtCore, QtWidgets, sip
 
 from openlp.core.db.manager import DBManager
+from openlp.core.lib.formattingtags import FormattingTags
 from openlp.plugins.songs.lib.db import Author, Song, init_schema
 
 from songselect.lib import cclinumbersdialog
 from songselect.lib.cclinumbers import is_same_title, read_link, search_url, songs_without_number
 from songselect.lib.cclinumbersdialog import CcliNumbersDialog
+from songselect.lib.lyricswindow import lyrics_html
 
 LINK = 'https://songselect.ccli.com/songs/{number}/{title}'
+XML = ("<?xml version='1.0' encoding='UTF-8'?>\n<song version=\"1.0\"><lyrics>"
+       '<verse type="v" label="1"><![CDATA[{text}]]></verse></lyrics></song>')
 
 
 @pytest.mark.parametrize('text, number, title', [
@@ -79,8 +83,8 @@ def manager(settings, tmp_path):
     author = Author(display_name='Writer')
     for title, number, temporary in (('Second', '', False), ('First', None, False), ('Third', ' ', False),
                                      ('Numbered', '5', False), ('Temporary', None, True)):
-        song = Song(title=title, lyrics='words', search_title=title, search_lyrics='words', ccli_number=number,
-                    temporary=temporary)
+        song = Song(title=title, lyrics=XML.format(text=title + ' words'), search_title=title, search_lyrics='words',
+                    ccli_number=number, temporary=temporary)
         if title == 'First':
             song.add_author(author, 'words')
             song.add_author(author, 'music')
@@ -224,3 +228,60 @@ def test_nothing_missing(manager, open_url):
     copy(71, 'first')
     assert dialog.saved_count == 0
     dialog.done(0)
+
+
+# The lyrics window
+
+def test_lyrics_html(settings):
+    text = 'One & [G]two\n[--}{--]\nthree\n[---]\n{st}four{/st} <five>'
+    FormattingTags.load_tags()
+    assert lyrics_html(Song(lyrics=XML.replace('{text}', text))) == \
+        '<p><b>Verse 1</b><br>One &amp; two<br>three<br>four &lt;five&gt;</p>'
+
+
+def test_lyrics_that_cannot_be_read(settings):
+    assert lyrics_html(Song(lyrics='not XML')) == ''
+
+
+def test_lyrics_follow_the_song(dialog):
+    window = dialog.lyrics_window
+    assert window.isHidden()
+    dialog.search_button.click()
+    assert window.isVisible() and window.windowTitle() == 'First' and window.authors_label.text() == 'Writer'
+    assert 'First words' in window.lyrics_edit.toPlainText()
+    copy(81, 'first')
+    assert window.windowTitle() == 'Second' and 'Second words' in window.lyrics_edit.toPlainText()
+    assert 'Saved 81' in window.status_label.text() and window.authors_label.isHidden()
+    window.skip_button.click()
+    assert window.windowTitle() == 'Third' and current(dialog) == 'Third'
+    dialog.done(0)
+    assert window.isHidden()
+
+
+def test_confirm_in_lyrics_window(dialog, manager):
+    dialog.search_button.click()
+    copy(82, 'something-else')
+    window = dialog.lyrics_window
+    assert not window.use_button.isHidden() and 'something else' in window.status_label.text()
+    window.use_button.click()
+    assert number_of(manager, 'First') == '82' and window.use_button.isHidden()
+
+
+def test_lyrics_window_can_be_closed(dialog, settings):
+    dialog.search_button.click()
+    dialog.lyrics_window.closed.emit()
+    assert dialog.lyrics_window.isHidden() and settings.value('songselect/show lyrics') is False
+    dialog.search_button.click()
+    assert dialog.lyrics_window.isHidden()
+    dialog.lyrics_check_box.click()
+    assert dialog.lyrics_window.isVisible()
+
+
+def test_lyrics_window_place_is_remembered(dialog, manager, settings):
+    dialog.search_button.click()
+    dialog.lyrics_window.setGeometry(50, 60, 300, 350)
+    dialog.done(0)
+    other = CcliNumbersDialog(None, manager)
+    other.search_button.click()
+    assert other.lyrics_window.geometry() == QtCore.QRect(50, 60, 300, 350)
+    other.done(0)

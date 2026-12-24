@@ -34,7 +34,7 @@ import logging
 import re
 
 import qtawesome as qta
-from PyQt5 import QtWidgets
+from PyQt5 import QtCore, QtWidgets
 
 from openlp.core.common.i18n import translate
 from openlp.core.common.registry import Registry
@@ -60,6 +60,8 @@ Settings.extend_default_settings({
     'songselect/status': PluginStatus.Active,
     'songselect/download folder': '',    # Empty: the user's Downloads folder
     'songselect/search next song': True,
+    'songselect/show lyrics': True,
+    'songselect/lyrics window': QtCore.QByteArray(),    # Its place and size
 })
 
 

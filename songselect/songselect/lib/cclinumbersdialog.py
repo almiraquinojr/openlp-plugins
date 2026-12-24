@@ -32,6 +32,7 @@ from openlp.plugins.songs.lib.db import Song
 
 from .cclinumbers import (is_same_title, other_song_with_number, read_link, save_number, search_url,
                           songs_without_number)
+from .lyricswindow import LyricsWindow, lyrics_html
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +58,7 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         # The link that needs the user's confirmation, and the last one saved with when that was
         self._held = None
         self._last_saved = (None, 0)
+        self.lyrics_window = LyricsWindow(self)
         self.setup_ui()
         self.load_songs()
         self.clipboard = QtWidgets.QApplication.clipboard()
@@ -102,6 +104,11 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         self.next_check_box.toggled.connect(
             lambda is_checked: self.settings.setValue('songselect/search next song', is_checked))
         layout.addWidget(self.next_check_box)
+        self.lyrics_check_box = QtWidgets.QCheckBox(
+            translate('SongSelectPlugin', 'Show the &lyrics on top of the browser'), self)
+        self.lyrics_check_box.setChecked(self.settings.value('songselect/show lyrics'))
+        self.lyrics_check_box.toggled.connect(self.on_lyrics_toggled)
+        layout.addWidget(self.lyrics_check_box)
         self.button_box = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Close, self)
         self.search_button = self.button_box.addButton(translate('SongSelectPlugin', '&Search in Browser'),
                                                        QtWidgets.QDialogButtonBox.ActionRole)
@@ -112,6 +119,9 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         self.button_box.rejected.connect(self.reject)
         layout.addWidget(self.button_box)
         self.search_button.setDefault(True)
+        self.lyrics_window.use_button.clicked.connect(self.on_use_clicked)
+        self.lyrics_window.skip_button.clicked.connect(self.on_skip_clicked)
+        self.lyrics_window.closed.connect(lambda: self.lyrics_check_box.setChecked(False))
 
     def load_songs(self):
         for song in songs_without_number(self.manager):
@@ -148,14 +158,33 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         self._held = held
         self.status_label.setText(text)
         self.use_button.setVisible(held is not None)
+        self.lyrics_window.show_status(text, held is not None)
         if held is not None:
             # The user is in the browser: flash OpenLP in the taskbar
             QtWidgets.QApplication.alert(self)
 
-    def on_song_changed(self, _current, _previous):
+    def on_song_changed(self, current, _previous):
+        song = self.manager.get_object(Song, current.data(0, QtCore.Qt.UserRole)) if current else None
+        if song is not None:
+            self.lyrics_window.show_song(song.title, current.text(1), lyrics_html(song))
         # A link that was held was for the song selected before
         if self._held is not None:
             self.show_status(self.songs_left_text())
+
+    def on_lyrics_toggled(self, is_checked):
+        self.settings.setValue('songselect/show lyrics', is_checked)
+        if is_checked:
+            self.show_lyrics()
+        else:
+            self.lyrics_window.hide()
+
+    def show_lyrics(self):
+        """
+        Show the lyrics of the selected song on top of the browser, if the user wants that.
+        """
+        if self.lyrics_check_box.isChecked() and self.song_list.currentItem() is not None:
+            self.lyrics_window.place(self.settings.value('songselect/lyrics window'))
+            self.lyrics_window.show()
 
     def search(self):
         """
@@ -170,6 +199,7 @@ class CcliNumbersDialog(QtWidgets.QDialog):
                 self, self.windowTitle(),
                 translate('SongSelectPlugin', 'The browser could not be opened. Go to {url} yourself: links you copy '
                                               'are still used.').format(url=url))
+        self.show_lyrics()
 
     def select_next(self):
         """
@@ -242,4 +272,7 @@ class CcliNumbersDialog(QtWidgets.QDialog):
 
     def done(self, result):
         self.clipboard.dataChanged.disconnect(self.on_clipboard_changed)
+        if self.lyrics_window.is_placed:
+            self.settings.setValue('songselect/lyrics window', self.lyrics_window.saveGeometry())
+        self.lyrics_window.hide()
         super().done(result)

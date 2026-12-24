@@ -21,6 +21,7 @@
 """
 Tests for finding missing CCLI numbers, with a real song database.
 """
+from datetime import datetime
 from unittest.mock import patch
 
 import pytest
@@ -31,13 +32,60 @@ from openlp.core.lib.formattingtags import FormattingTags
 from openlp.plugins.songs.lib.db import Author, Song, init_schema
 
 from songselect.lib import cclinumbersdialog
-from songselect.lib.cclinumbers import is_same_title, read_link, search_url, songs_without_number
+from songselect.lib.cclinumbers import (ALL_SONGS, WITHOUT_NUMBER_OR_COPYRIGHT, author_names, has_other_authors,
+                                        is_same_title, read_link, read_page, save_authors, search_url, songs_to_check)
 from songselect.lib.cclinumbersdialog import CcliNumbersDialog
 from songselect.lib.lyricswindow import lyrics_html
 
 LINK = 'https://songselect.ccli.com/songs/{number}/{title}'
 XML = ("<?xml version='1.0' encoding='UTF-8'?>\n<song version=\"1.0\"><lyrics>"
        '<verse type="v" label="1"><![CDATA[{text}]]></verse></lyrics></song>')
+
+# What Ctrl+A and Ctrl+C give on a song's page
+PAGE = '''Sign Out
+Home
+Free Worship Apps
+
+Search SongSelect
+
+
+{title}
+BASED ON RECORDING
+Album
+Some Album
+Artist
+A Band
+
+Add to WorshipTools
+Song Number
+{number}
+Click To Copy
+Default Key
+G
+Lyrics Click To Copy
+Verse 1
+A line of the song
+Authors
+{authors}
+Themes
+PraiseWorship
+Translations
+Otra (Spanish)
+Catalogues
+Some Music
+Writer, A. N.
+Copyrights Click To Copy
+{copyright}
+Administrators
+Some Publishing
+
+\u00a9 2026 CCLI, LLC. All Rights Reserved.
+Support
+'''
+
+
+def page(number, title, authors='Writer', copyright='\u00a9 2016 Some Music; Other Music'):
+    return PAGE.format(number=number, title=title, authors=authors, copyright=copyright)
 
 
 @pytest.mark.parametrize('text, number, title', [
@@ -57,6 +105,31 @@ def test_read_link(text, number, title):
     'https://songselect.ccli.com/songs/1/a and more', 'https://songselect.ccli.com.example.com/songs/1/a'])
 def test_other_text_is_not_a_link(text):
     assert read_link(text) is None
+
+
+@pytest.mark.parametrize('line_end', ['\n', '\r\n'])
+def test_read_page(line_end):
+    details = read_page(page(7, 'My Song', 'Ann One, Bob Two, Jr.,  Cy\u00a0Three').replace('\n', line_end))
+    assert (details.ccli_number, details.title) == ('7', 'My Song')
+    assert details.authors == ['Ann One', 'Bob Two Jr.', 'Cy Three']
+    assert details.copyright == '\u00a9 2016 Some Music; Other Music'
+
+
+def test_read_page_without_copyright():
+    """The copyright of the website is not that of the song"""
+    assert read_page(page(7, 'My Song', copyright='')).copyright == ''
+    assert read_page(page(7, 'My Song', copyright='').replace('Administrators\nSome Publishing\n', '')).copyright == ''
+    assert read_page(page(7, 'My Song', copyright='Public Domain')).copyright == 'Public Domain'
+
+
+def test_read_part_of_a_page():
+    details = read_page('My Song\nSong Number\n7\nClick To Copy')
+    assert (details.ccli_number, details.title, details.authors, details.copyright) == ('7', 'My Song', [], '')
+
+
+@pytest.mark.parametrize('text', ['', 'Song Number', 'My Song\nAuthors\nWriter', 'The Song Number 7 is here'])
+def test_other_text_is_not_a_page(text):
+    assert read_page(text) is None
 
 
 def test_search_url():
@@ -108,9 +181,17 @@ def dialog(manager, open_url):
     sip.delete(dialog)
 
 
-def copy(number, title):
-    QtWidgets.QApplication.clipboard().setText(LINK.format(number=number, title=title))
+def copy_text(text):
+    QtWidgets.QApplication.clipboard().setText(text)
     QtWidgets.QApplication.processEvents()
+
+
+def copy(number, title):
+    copy_text(LINK.format(number=number, title=title))
+
+
+def get_song(manager, title):
+    return manager.get_object_filtered(Song, Song.title == title)
 
 
 def number_of(manager, title):
@@ -132,7 +213,7 @@ def test_song_added_just_now(manager):
     song = Song(title='Added', lyrics='words', search_title='added', search_lyrics='words')
     manager.save_object(song)
     assert not hasattr(song, 'sort_key')
-    assert [song.title for song in songs_without_number(manager)] == ['Added', 'First', 'Second', 'Third']
+    assert [song.title for song in songs_to_check(manager)] == ['Added', 'First', 'Second', 'Third']
 
 
 def test_copied_links_are_saved(dialog, manager, open_url):
@@ -224,7 +305,7 @@ def test_nothing_missing(manager, open_url):
         song.ccli_number = str(song.id)
         manager.save_object(song)
     dialog = CcliNumbersDialog(None, manager)
-    assert not dialog.search_button.isEnabled() and 'All songs' in dialog.status_label.text()
+    assert not dialog.search_button.isEnabled() and 'no such songs' in dialog.status_label.text()
     copy(71, 'first')
     assert dialog.saved_count == 0
     dialog.done(0)
@@ -285,3 +366,109 @@ def test_lyrics_window_place_is_remembered(dialog, manager, settings):
     other.search_button.click()
     assert other.lyrics_window.geometry() == QtCore.QRect(50, 60, 300, 350)
     other.done(0)
+
+
+# Copying the whole page
+
+def test_page_fills_in_what_is_missing(dialog, manager):
+    """The same authors are not asked about"""
+    copy_text(page(91, 'First', 'WRITER'))
+    song = get_song(manager, 'First')
+    assert (song.ccli_number, song.copyright) == ('91', '\u00a9 2016 Some Music; Other Music')
+    assert [(author.author.display_name, author.author_type) for author in song.authors_songs] == \
+        [('Writer', 'words'), ('Writer', 'music')]
+    assert current(dialog) == 'Second' and dialog.new_authors_button.isHidden()
+    # This one has no authors
+    copy_text(page(92, 'Second', 'Ann One, Writer'))
+    song = get_song(manager, 'Second')
+    assert set(author_names(song)) == {'Ann One', 'Writer'} and current(dialog) == 'Third'
+    assert len(manager.get_all_objects(Author, Author.display_name == 'Writer')) == 1
+
+
+def test_unknown_author_is_replaced(dialog, manager):
+    song = get_song(manager, 'Third')
+    song.add_author(Author(display_name='Author Unknown'), '')
+    manager.save_object(song)
+    dialog.song_list.setCurrentItem(dialog.song_list.topLevelItem(2))
+    copy_text(page(93, 'Third', 'Ann One'))
+    assert author_names(get_song(manager, 'Third')) == ['Ann One']
+
+
+def test_copyright_is_kept(dialog, manager):
+    song = get_song(manager, 'First')
+    song.copyright = 'Mine'
+    manager.save_object(song)
+    copy_text(page(94, 'First'))
+    assert get_song(manager, 'First').copyright == 'Mine'
+
+
+@pytest.mark.parametrize('use_window', [False, True])
+def test_use_other_authors(dialog, manager, open_url, use_window):
+    dialog.search_button.click()
+    copy_text(page(95, 'First', 'Ann One, Bob Two'))
+    buttons = dialog.lyrics_window if use_window else dialog
+    # The number is saved, and the next song waits for the answer
+    assert number_of(manager, 'First') == '95' and author_names(get_song(manager, 'First')) == ['Writer']
+    assert current(dialog) == 'First' and open_url.call_count == 1 and not buttons.new_authors_button.isHidden()
+    assert 'Yours: Writer\nSongSelect: Ann One, Bob Two' in buttons.status_label.text()
+    buttons.new_authors_button.click()
+    assert set(author_names(get_song(manager, 'First'))) == {'Ann One', 'Bob Two'}
+    assert dialog.song_list.topLevelItem(0).text(1) == ', '.join(author_names(get_song(manager, 'First')))
+    assert current(dialog) == 'Second' and open_url.call_count == 2
+    assert buttons.new_authors_button.isHidden() and buttons.keep_authors_button.isHidden()
+
+
+@pytest.mark.parametrize('answer', ['keep', 'other song'])
+def test_keep_authors(dialog, manager, answer):
+    copy_text(page(96, 'First', 'Ann One'))
+    if answer == 'keep':
+        dialog.lyrics_window.keep_authors_button.click()
+    else:
+        dialog.song_list.setCurrentItem(dialog.song_list.topLevelItem(1))
+    assert author_names(get_song(manager, 'First')) == ['Writer']
+    assert current(dialog) == 'Second' and dialog.new_authors_button.isHidden()
+
+
+def test_page_of_another_song_then_authors(dialog, manager):
+    copy_text(page(97, 'Something Else', 'Ann One'))
+    assert not number_of(manager, 'First') and 'Something Else' in dialog.status_label.text()
+    dialog.use_button.click()
+    assert number_of(manager, 'First') == '97'
+    assert dialog.use_button.isHidden() and not dialog.new_authors_button.isHidden()
+
+
+def test_changing_authors_is_a_change_of_the_song(manager):
+    """SongSync goes by the time a song was changed, and authors that stay keep what they wrote"""
+    song = get_song(manager, 'First')
+    song.last_modified = datetime(2020, 1, 1)
+    manager.save_object(song)
+    assert save_authors(manager, song.id, ['Writer', 'Ann One'])
+    song = get_song(manager, 'First')
+    assert song.last_modified.year > 2020
+    assert sorted((author.author.display_name, author.author_type) for author in song.authors_songs) == \
+        [('Ann One', ''), ('Writer', 'music'), ('Writer', 'words')]
+    assert not save_authors(manager, 999, ['Writer'])
+
+
+def test_has_other_authors(manager):
+    song = get_song(manager, 'First')
+    song.add_author(Author(display_name='Jos\u00e9 Two'), '')
+    assert not has_other_authors(song, ['Jose Two', 'writer']) and not has_other_authors(song, [])
+    assert has_other_authors(song, ['Writer'])
+
+
+def test_filter(dialog, manager):
+    def titles():
+        return [dialog.song_list.topLevelItem(row).text(0) for row in range(dialog.song_list.topLevelItemCount())]
+    copy_text(page(98, 'First'))
+    dialog.filter_combo_box.setCurrentIndex(dialog.filter_combo_box.findData(WITHOUT_NUMBER_OR_COPYRIGHT))
+    assert titles() == ['Numbered', 'Second', 'Third']
+    dialog.filter_combo_box.setCurrentIndex(dialog.filter_combo_box.findData(ALL_SONGS))
+    assert titles() == ['First', 'Numbered', 'Second', 'Third']
+    # Goes on where it was: the first song is done
+    assert current(dialog) == 'Numbered' and '3' in dialog.status_label.text()
+    # Its number is not replaced without asking
+    copy_text(page(99, 'Numbered'))
+    assert number_of(manager, 'Numbered') == '5' and not dialog.use_button.isHidden()
+    copy_text(page(5, 'Another Title'))
+    assert get_song(manager, 'Numbered').copyright and current(dialog) == 'Second'

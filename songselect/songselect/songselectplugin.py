@@ -28,7 +28,8 @@ CCLI's sign-in page no longer works in the browser engine built into OpenLP 3.1.
 never shown and the Sign in button stays disabled. While this plugin is active, *File > Import > CCLI SongSelect* opens
 its own window, which uses the normal browser instead. OpenLP's window comes back when the plugin is inactive.
 
-*Tools > Songs > Find Missing CCLI Numbers* fills in the numbers of songs that are in OpenLP already.
+*Tools > Songs > Find Missing CCLI Numbers* fills in the numbers, copyrights and authors of songs that
+are in OpenLP already.
 """
 import logging
 import re

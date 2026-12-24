@@ -159,7 +159,7 @@ def run():
                   ['No Number'], 'only the song without a CCLI number is listed')
             dialog.grab().save(SANDBOX + '/cclinumbers.png')
             # Not through the clipboard, which is the user's
-            dialog.use_link(read_link('https://songselect.ccli.com/songs/654321/no-number'))
+            dialog.use_details(read_link('https://songselect.ccli.com/songs/654321/no-number'))
         except Exception:
             traceback.print_exc()
             results.append(False)

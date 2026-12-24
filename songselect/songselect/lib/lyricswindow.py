@@ -86,6 +86,12 @@ class LyricsWindow(QtWidgets.QWidget):
         self.use_button = QtWidgets.QPushButton(translate('SongSelectPlugin', 'Use It Anyway'), self)
         self.use_button.hide()
         buttons.addWidget(self.use_button)
+        self.new_authors_button = QtWidgets.QPushButton(translate('SongSelectPlugin', "Use SongSelect's Authors"), self)
+        self.new_authors_button.hide()
+        buttons.addWidget(self.new_authors_button)
+        self.keep_authors_button = QtWidgets.QPushButton(translate('SongSelectPlugin', 'Keep Mine'), self)
+        self.keep_authors_button.hide()
+        buttons.addWidget(self.keep_authors_button)
         self.skip_button = QtWidgets.QPushButton(translate('SongSelectPlugin', 'Skip Song'), self)
         buttons.addWidget(self.skip_button)
         layout.addLayout(buttons)
@@ -101,9 +107,18 @@ class LyricsWindow(QtWidgets.QWidget):
         self.authors_label.setVisible(bool(authors))
         self.lyrics_edit.setHtml(lyrics)
 
-    def show_status(self, text, needs_confirmation):
+    def show_status(self, text, needs_confirmation, asks_authors):
+        """
+        Show a message below the lyrics.
+
+        :param needs_confirmation: Whether the user has to confirm that the right song was copied.
+        :param asks_authors: Whether the user has to choose between two lists of authors.
+        """
         self.status_label.setText(text)
         self.use_button.setVisible(needs_confirmation)
+        self.new_authors_button.setVisible(asks_authors)
+        self.keep_authors_button.setVisible(asks_authors)
+        self.skip_button.setVisible(not asks_authors)
 
     def place(self, geometry):
         """

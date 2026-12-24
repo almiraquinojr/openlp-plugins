@@ -27,19 +27,25 @@ later 3.1.x**; on any other version it disables itself.
 
 *Tools > Songs > Find Missing CCLI Numbers...* lists the songs in OpenLP that have no CCLI number.
 
-1. Press *Search in Browser*. SongSelect opens with a search for the selected song.
-2. Find the right song there, and copy its link: right-click its title and copy the link address, or open it and copy
-   the address of the page.
-3. The number is saved to the selected song, and the search for the next one opens. Untick *Search for the next song when
-   a number is saved* to go on yourself, and press *Skip Song* for a song that SongSelect does not have.
+1. Sign in to SongSelect in your browser, and press *Search in Browser*. SongSelect opens with a search for the selected
+   song.
+2. Open the right song there and copy the whole page: press Ctrl+A and then Ctrl+C (Cmd on macOS). For only the number,
+   copy the link of the song instead.
+3. The CCLI number is saved to the selected song, and the copyright and authors if it has none. If SongSelect has other
+   authors, choose *Use SongSelect's Authors* or *Keep Mine*.
+4. The search for the next song opens. Untick *Search for the next song when one is done* to go on yourself, and press
+   *Skip Song* for a song that SongSelect does not have.
 
+- The list can also show the songs without a copyright, or all songs, to check their authors.
 - The lyrics of the selected song are in a small window that stays on top of the browser, to compare them with the song
   on SongSelect. It can be moved and resized, and has *Skip Song* and *Use It Anyway* too. Close it, or untick *Show the
   lyrics on top of the browser*, to do without.
-- When the link's title is not like the song's, or another song has the number already, nothing is saved until you press
-  *Use It Anyway*.
-- To correct a number, select the song again and copy the right link. Only the CCLI number is changed.
-- On macOS, and on Linux with Wayland, a copied link can be noticed only when you go back to OpenLP.
+- When the title is not like the song's, or the song has another number or another song has this one, nothing is saved
+  until you press *Use It Anyway*.
+- To correct a number, select the song again and copy the right one. The lyrics, and a copyright that is there, are never
+  changed.
+- Copying the whole page needs SongSelect in English.
+- On macOS, and on Linux with Wayland, what you copy can be noticed only when you go back to OpenLP.
 
 To get OpenLP's own SongSelect window back, set *SongSelect in Your Browser* to *Inactive* in
 *Settings > Manage Plugins*.
@@ -50,5 +56,5 @@ While the plugin is active, its menu item takes the place of OpenLP's. The windo
 every second for text and ChordPro files with a CCLI number, and hands them to OpenLP's own importers. The plugin never
 sees your CCLI password and makes no network requests itself.
 
-The window for missing numbers watches the clipboard while it is open, and only uses links of songs on SongSelect: the
-number is part of the link.
+The window for missing numbers watches the clipboard while it is open, and only uses links and pages of songs on
+SongSelect. It reads the details from the copied text, and does not open or read any page itself.

@@ -19,7 +19,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>. #
 ##########################################################################
 """
-The window that fills in missing CCLI numbers, from the links the user copies in the browser.
+The window that fills in missing CCLI numbers, copyrights and authors, from what the user copies in the browser.
 """
 import logging
 import time
@@ -30,20 +30,22 @@ from openlp.core.common.i18n import translate
 from openlp.core.common.registry import Registry
 from openlp.plugins.songs.lib.db import Song
 
-from .cclinumbers import (is_same_title, other_song_with_number, read_link, save_number, search_url,
-                          songs_without_number)
+from .cclinumbers import (ALL_SONGS, WITHOUT_NUMBER, WITHOUT_NUMBER_OR_COPYRIGHT, author_names, has_other_authors,
+                          is_same_title, other_song_with_number, read_link, read_page, save_authors, save_details,
+                          search_url, songs_to_check)
 from .lyricswindow import LyricsWindow, lyrics_html
 
 log = logging.getLogger(__name__)
 
-# Browsers can put one copied link on the clipboard more than once. The repeats must not go to the next song.
+# Browsers can put one copied text on the clipboard more than once. The repeats must not go to the next song.
 REPEAT_SECONDS = 2
 
 
 class CcliNumbersDialog(QtWidgets.QDialog):
     """
     Lists the songs without a CCLI number and searches SongSelect for them in the browser. When the user copies the link
-    of a song there, its number is saved to the selected song.
+    of a song there, its number is saved to the selected song. When the user copies the whole page of a song, its
+    copyright is saved too if OpenLP has none, and the user is asked about the authors if they are different.
     """
     def __init__(self, parent, manager):
         """
@@ -55,9 +57,12 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         self.manager = manager
         self.settings = Registry().get('settings')
         self.saved_count = 0
-        # The link that needs the user's confirmation, and the last one saved with when that was
+        # The details that need the user's confirmation, and the authors the user is asked about
         self._held = None
-        self._last_saved = (None, 0)
+        self._new_authors = None
+        # The songs that were looked up, and the last text that was used with when that was
+        self._done = set()
+        self._last_copy = ('', 0)
         self.lyrics_window = LyricsWindow(self)
         self.setup_ui()
         self.load_songs()
@@ -70,11 +75,18 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         self.resize(680, 520)
         layout = QtWidgets.QVBoxLayout(self)
         steps = QtWidgets.QLabel(translate(
-            'SongSelectPlugin', 'Search for a song, and copy the link of the right one in your browser: right-click '
-            'its title and copy the link address, or copy the address of its page. Its CCLI number is then saved to '
-            'the song selected here.'), self)
+            'SongSelectPlugin', 'Search for a song, open the right one in your browser and copy the whole page: press '
+            'Ctrl+A and then Ctrl+C. Its CCLI number, copyright and authors are then used for the song selected here. '
+            'For only the number, copy the link of the song.'), self)
         steps.setWordWrap(True)
         layout.addWidget(steps)
+        self.filter_combo_box = QtWidgets.QComboBox(self)
+        self.filter_combo_box.addItem(translate('SongSelectPlugin', 'Songs without a CCLI number'), WITHOUT_NUMBER)
+        self.filter_combo_box.addItem(translate('SongSelectPlugin', 'Songs without a CCLI number or copyright'),
+                                      WITHOUT_NUMBER_OR_COPYRIGHT)
+        self.filter_combo_box.addItem(translate('SongSelectPlugin', 'All songs'), ALL_SONGS)
+        self.filter_combo_box.currentIndexChanged.connect(self.load_songs)
+        layout.addWidget(self.filter_combo_box, 0, QtCore.Qt.AlignLeft)
         self.song_list = QtWidgets.QTreeWidget(self)
         self.song_list.setRootIsDecorated(False)
         self.song_list.setHeaderLabels([translate('SongSelectPlugin', 'Song'),
@@ -97,9 +109,18 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         self.use_button.clicked.connect(self.on_use_clicked)
         self.use_button.hide()
         status_layout.addWidget(self.use_button)
+        self.new_authors_button = QtWidgets.QPushButton(
+            translate('SongSelectPlugin', "Use SongSelect's &Authors"), self)
+        self.keep_authors_button = QtWidgets.QPushButton(translate('SongSelectPlugin', 'Keep &Mine'), self)
+        for button, on_clicked in ((self.new_authors_button, self.on_new_authors_clicked),
+                                   (self.keep_authors_button, self.on_keep_authors_clicked)):
+            button.setAutoDefault(False)
+            button.clicked.connect(on_clicked)
+            button.hide()
+            status_layout.addWidget(button)
         layout.addLayout(status_layout)
         self.next_check_box = QtWidgets.QCheckBox(
-            translate('SongSelectPlugin', 'Search for the &next song when a number is saved'), self)
+            translate('SongSelectPlugin', 'Search for the &next song when one is done'), self)
         self.next_check_box.setChecked(self.settings.value('songselect/search next song'))
         self.next_check_box.toggled.connect(
             lambda is_checked: self.settings.setValue('songselect/search next song', is_checked))
@@ -120,55 +141,79 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         layout.addWidget(self.button_box)
         self.search_button.setDefault(True)
         self.lyrics_window.use_button.clicked.connect(self.on_use_clicked)
+        self.lyrics_window.new_authors_button.clicked.connect(self.on_new_authors_clicked)
+        self.lyrics_window.keep_authors_button.clicked.connect(self.on_keep_authors_clicked)
         self.lyrics_window.skip_button.clicked.connect(self.on_skip_clicked)
         self.lyrics_window.closed.connect(lambda: self.lyrics_check_box.setChecked(False))
 
     def load_songs(self):
-        for song in songs_without_number(self.manager):
-            # An author can be there twice, for the words and for the music
-            authors = ', '.join(dict.fromkeys(author.display_name for author in song.authors))
-            item = QtWidgets.QTreeWidgetItem([song.title, authors, ''])
-            item.setToolTip(0, song.title)
-            item.setToolTip(1, authors)
+        self.song_list.blockSignals(True)
+        self.song_list.clear()
+        for song in songs_to_check(self.manager, self.filter_combo_box.currentData()):
+            item = QtWidgets.QTreeWidgetItem()
             item.setData(0, QtCore.Qt.UserRole, song.id)
+            self.show_song(item, song)
             self.song_list.addTopLevelItem(item)
+        self.song_list.blockSignals(False)
         has_songs = self.song_list.topLevelItemCount() > 0
         self.search_button.setEnabled(has_songs)
         self.skip_button.setEnabled(has_songs)
         if has_songs:
-            self.song_list.setCurrentItem(self.song_list.topLevelItem(0))
+            items = self._items()
+            self.song_list.setCurrentItem(next((item for item in items if not self._is_done(item)), items[0]))
             self.show_status(self.songs_left_text())
         else:
-            self.show_status(translate('SongSelectPlugin', 'All songs have a CCLI number.'))
+            self.lyrics_window.hide()
+            self.show_status(translate('SongSelectPlugin', 'There are no such songs.'))
+
+    @staticmethod
+    def show_song(item, song):
+        """
+        Show a song's details in its row.
+        """
+        for column, text in enumerate((song.title, ', '.join(author_names(song)), song.ccli_number or '')):
+            item.setText(column, text)
+            item.setToolTip(column, text)
 
     def _items(self):
         return [self.song_list.topLevelItem(row) for row in range(self.song_list.topLevelItemCount())]
 
-    def songs_left_text(self):
-        count = sum(not item.text(2) for item in self._items())
-        return translate('SongSelectPlugin', 'Songs without a number: {count}.').format(count=count)
+    def _is_done(self, item):
+        return item.data(0, QtCore.Qt.UserRole) in self._done
 
-    def show_status(self, text, held=None):
+    def _current_song(self):
+        item = self.song_list.currentItem()
+        return self.manager.get_object(Song, item.data(0, QtCore.Qt.UserRole)) if item else None
+
+    def songs_left_text(self):
+        count = sum(not self._is_done(item) for item in self._items())
+        return translate('SongSelectPlugin', 'Songs left: {count}.').format(count=count)
+
+    def show_status(self, text, held=None, new_authors=None):
         """
         Show a message below the list.
 
         :param text: The message.
-        :param held: The link that is only used if the user says so, if the message is about one.
+        :param held: The details that are only used if the user says so, if the message is about those.
+        :param new_authors: The authors that are only used if the user says so, if the message is about those.
         """
         self._held = held
+        self._new_authors = new_authors
         self.status_label.setText(text)
         self.use_button.setVisible(held is not None)
-        self.lyrics_window.show_status(text, held is not None)
-        if held is not None:
+        self.new_authors_button.setVisible(new_authors is not None)
+        self.keep_authors_button.setVisible(new_authors is not None)
+        self.lyrics_window.show_status(text, held is not None, new_authors is not None)
+        if held is not None or new_authors is not None:
             # The user is in the browser: flash OpenLP in the taskbar
             QtWidgets.QApplication.alert(self)
 
     def on_song_changed(self, current, _previous):
-        song = self.manager.get_object(Song, current.data(0, QtCore.Qt.UserRole)) if current else None
+        song = self._current_song()
         if song is not None:
             self.lyrics_window.show_song(song.title, current.text(1), lyrics_html(song))
-        # A link that was held was for the song selected before
-        if self._held is not None:
+        # What was asked was about the song selected before
+        if self._held is not None or self._new_authors is not None:
             self.show_status(self.songs_left_text())
 
     def on_lyrics_toggled(self, is_checked):
@@ -197,20 +242,20 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         if not QtGui.QDesktopServices.openUrl(QtCore.QUrl(url)):
             QtWidgets.QMessageBox.warning(
                 self, self.windowTitle(),
-                translate('SongSelectPlugin', 'The browser could not be opened. Go to {url} yourself: links you copy '
-                                              'are still used.').format(url=url))
+                translate('SongSelectPlugin', 'The browser could not be opened. Go to {url} yourself: what you '
+                                              'copy is still used.').format(url=url))
         self.show_lyrics()
 
     def select_next(self):
         """
-        Select the next song without a number, from the top again after the last.
+        Select the next song that is not done, from the top again after the last.
 
         :return: Whether there is another one.
         """
         items = self._items()
         current = self.song_list.indexOfTopLevelItem(self.song_list.currentItem())
         for item in items[current + 1:] + items[:max(current, 0)]:
-            if not item.text(2):
+            if not self._is_done(item):
                 self.song_list.setCurrentItem(item)
                 return True
         return False
@@ -221,52 +266,103 @@ class CcliNumbersDialog(QtWidgets.QDialog):
 
     def on_clipboard_changed(self):
         """
-        Use the link that was copied, if it is one of a song on SongSelect.
+        Use what was copied, if it is the link or the page of a song on SongSelect.
         """
-        link = read_link(self.clipboard.text())
+        text = self.clipboard.text()
+        details = read_link(text) or read_page(text)
         item = self.song_list.currentItem()
-        if link is None or item is None:
+        if details is None or item is None:
             return
-        number, saved_at = self._last_saved
-        if link.ccli_number == number and time.monotonic() - saved_at < REPEAT_SECONDS:
+        last_text, copied_at = self._last_copy
+        self._last_copy = (text, time.monotonic())
+        if text == last_text and time.monotonic() - copied_at < REPEAT_SECONDS:
             return
-        song_id = item.data(0, QtCore.Qt.UserRole)
-        song = self.manager.get_object(Song, song_id)
-        other = other_song_with_number(self.manager, link.ccli_number, song_id)
-        if other is not None:
-            self.show_status(translate(
-                'SongSelectPlugin', 'Not saved to "{title}": "{other}" has number {number} already.').format(
-                    title=item.text(0), other=other.title, number=link.ccli_number), link)
-        elif song is not None and not is_same_title(link.title, song.title, song.alternate_title):
-            self.show_status(translate(
-                'SongSelectPlugin', 'Not saved to "{title}": the link is of "{other}", number {number}.').format(
-                    title=item.text(0), other=link.title or '?', number=link.ccli_number), link)
+        problem = self.find_problem(item, details)
+        if problem:
+            self.show_status(translate('SongSelectPlugin', 'Not saved to "{title}": {problem}').format(
+                title=item.text(0), problem=problem), held=details)
         else:
-            self.use_link(link)
+            self.use_details(details)
+
+    def find_problem(self, item, details):
+        """
+        Why these details may be of another song than the selected one, or None.
+        """
+        song = self._current_song()
+        old_number = (song.ccli_number or '').strip() if song else ''
+        if song is None or old_number == details.ccli_number:
+            return None
+        other = other_song_with_number(self.manager, details.ccli_number, song.id)
+        if other is not None:
+            return translate('SongSelectPlugin', '"{other}" has number {number} already.').format(
+                other=other.title, number=details.ccli_number)
+        # A number that was saved just now can be corrected
+        if old_number and not self._is_done(item):
+            return translate('SongSelectPlugin', 'it has number {old}, and you copied number {number}.').format(
+                old=old_number, number=details.ccli_number)
+        if not is_same_title(details.title, song.title, song.alternate_title):
+            return translate('SongSelectPlugin', 'you copied "{other}", number {number}.').format(
+                other=details.title or '?', number=details.ccli_number)
+        return None
 
     def on_use_clicked(self):
-        self.use_link(self._held)
+        self.use_details(self._held)
 
-    def use_link(self, link):
+    def use_details(self, details):
         """
-        Save a link's number to the selected song, and go on to the next one.
+        Save the details to the selected song. Go on to the next one, or ask about the authors first.
         """
         item = self.song_list.currentItem()
-        try:
-            is_saved = save_number(self.manager, item.data(0, QtCore.Qt.UserRole), link.ccli_number)
-        except Exception:
-            log.exception('Could not save the CCLI number of %s', item.text(0))
-            is_saved = False
-        if not is_saved:
-            self.show_status(translate('SongSelectPlugin', 'The number of "{title}" could not be saved.').format(
-                title=item.text(0)))
-            QtWidgets.QApplication.alert(self)
+        if not self._save(item, save_details, details):
             return
-        self._last_saved = (link.ccli_number, time.monotonic())
-        self.saved_count += 1
-        item.setText(2, link.ccli_number)
-        self.show_status(translate('SongSelectPlugin', 'Saved {number} to "{title}".').format(
-            number=link.ccli_number, title=item.text(0)) + ' ' + self.songs_left_text())
+        self._done.add(item.data(0, QtCore.Qt.UserRole))
+        song = self._current_song()
+        self.show_song(item, song)
+        if has_other_authors(song, details.authors):
+            self.show_status(translate(
+                'SongSelectPlugin', 'Saved {number} to "{title}". Its authors are different.\nYours: {yours}\n'
+                'SongSelect: {theirs}').format(number=details.ccli_number, title=song.title, yours=item.text(1),
+                                               theirs=', '.join(details.authors)), new_authors=details.authors)
+        else:
+            self.go_on(translate('SongSelectPlugin', 'Saved {number} to "{title}".').format(
+                number=details.ccli_number, title=song.title))
+
+    def on_new_authors_clicked(self):
+        item = self.song_list.currentItem()
+        if self._save(item, save_authors, self._new_authors):
+            self.show_song(item, self._current_song())
+            self.go_on(translate('SongSelectPlugin', 'Changed the authors of "{title}".').format(title=item.text(0)))
+
+    def on_keep_authors_clicked(self):
+        self.go_on(translate('SongSelectPlugin', 'Kept the authors of "{title}".').format(
+            title=self.song_list.currentItem().text(0)))
+
+    def _save(self, item, save, value):
+        """
+        Save something to a song, and tell the user if that does not work.
+
+        :param save: The function that saves it.
+        :return: Whether it was saved.
+        """
+        try:
+            is_saved = save(self.manager, item.data(0, QtCore.Qt.UserRole), value)
+        except Exception:
+            log.exception('Could not save the details of %s', item.text(0))
+            is_saved = False
+        if is_saved:
+            self.saved_count += 1
+        else:
+            self.show_status(translate('SongSelectPlugin', '"{title}" could not be saved.').format(title=item.text(0)))
+            QtWidgets.QApplication.alert(self)
+        return is_saved
+
+    def go_on(self, text):
+        """
+        Go on to the next song.
+
+        :param text: What happened to this one.
+        """
+        self.show_status(text + ' ' + self.songs_left_text())
         if self.select_next() and self.next_check_box.isChecked():
             self.search()
 

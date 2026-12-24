@@ -133,7 +133,10 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         self.button_box = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Close, self)
         self.search_button = self.button_box.addButton(translate('SongSelectPlugin', '&Search in Browser'),
                                                        QtWidgets.QDialogButtonBox.ActionRole)
-        self.search_button.clicked.connect(self.search)
+        self.search_button.clicked.connect(lambda: self.search())
+        self.title_button = self.button_box.addButton(translate('SongSelectPlugin', 'Search &Title Only'),
+                                                      QtWidgets.QDialogButtonBox.ActionRole)
+        self.title_button.clicked.connect(lambda: self.search(title_only=True))
         self.skip_button = self.button_box.addButton(translate('SongSelectPlugin', 'S&kip Song'),
                                                      QtWidgets.QDialogButtonBox.ActionRole)
         self.skip_button.clicked.connect(self.on_skip_clicked)
@@ -143,6 +146,7 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         self.lyrics_window.use_button.clicked.connect(self.on_use_clicked)
         self.lyrics_window.new_authors_button.clicked.connect(self.on_new_authors_clicked)
         self.lyrics_window.keep_authors_button.clicked.connect(self.on_keep_authors_clicked)
+        self.lyrics_window.title_button.clicked.connect(lambda: self.search(title_only=True))
         self.lyrics_window.skip_button.clicked.connect(self.on_skip_clicked)
         self.lyrics_window.closed.connect(lambda: self.lyrics_check_box.setChecked(False))
 
@@ -157,6 +161,7 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         self.song_list.blockSignals(False)
         has_songs = self.song_list.topLevelItemCount() > 0
         self.search_button.setEnabled(has_songs)
+        self.title_button.setEnabled(has_songs)
         self.skip_button.setEnabled(has_songs)
         if has_songs:
             items = self._items()
@@ -231,14 +236,17 @@ class CcliNumbersDialog(QtWidgets.QDialog):
             self.lyrics_window.place(self.settings.value('songselect/lyrics window'))
             self.lyrics_window.show()
 
-    def search(self):
+    def search(self, title_only=False):
         """
         Search SongSelect for the selected song.
+
+        :param title_only: Leave out the authors, for when they are wrong: SongSelect does not show the song then.
         """
         item = self.song_list.currentItem()
         if item is None:
             return
-        url = search_url(item.text(0))
+        song = self._current_song()
+        url = search_url(item.text(0), author_names(song) if song and not title_only else ())
         if not QtGui.QDesktopServices.openUrl(QtCore.QUrl(url)):
             QtWidgets.QMessageBox.warning(
                 self, self.windowTitle(),

@@ -33,7 +33,9 @@ from openlp.core.common.i18n import get_natural_key
 from openlp.plugins.songs.lib.db import Author, Song
 from openlp.plugins.songs.lib.ui import SongStrings
 
-SEARCH_URL = 'https://songselect.ccli.com/search/results?search={title}'
+SEARCH_URL = 'https://songselect.ccli.com/search/results?search={words}'
+# More authors only make it likelier that one is wrong, which hides the right song
+MAX_SEARCH_AUTHORS = 2
 # The whole text has to be the link: other text on the clipboard is none of our business
 SONG_LINK = re.compile(r'https?://songselect\.ccli\.com/songs/(\d+)(?:/([^/?#\s]*))?(?:[/?#]\S*)?', re.IGNORECASE)
 # How alike two titles have to be, from 0 to 1, for a difference in spelling
@@ -122,9 +124,15 @@ def read_page(text):
                        ' '.join(sections['Copyright']) if is_complete else '')
 
 
-def search_url(title):
-    """The address that searches SongSelect for a title."""
-    return SEARCH_URL.format(title=quote(title, safe=''))
+def search_url(title, authors=()):
+    """
+    The address that searches SongSelect for a song.
+
+    :param title: The song's title.
+    :param authors: The names of its authors, to put the right song first. SongSelect finds performers by this too.
+    """
+    names = [name for name in authors if name != SongStrings().AuthorUnknown]
+    return SEARCH_URL.format(words=quote(' '.join([title] + names[:MAX_SEARCH_AUTHORS]), safe=''))
 
 
 def _letters(title):

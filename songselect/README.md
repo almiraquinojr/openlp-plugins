@@ -27,8 +27,9 @@ later 3.1.x**; on any other version it disables itself.
 
 *Tools > Songs > Find Missing CCLI Numbers...* lists the songs in OpenLP that have no CCLI number.
 
-1. Sign in to SongSelect in your browser, and press *Search in Browser*. SongSelect opens with a search for the selected
-   song.
+1. Sign in to SongSelect in your browser, and press *Search in Browser*. SongSelect opens with a search for the title
+   and authors of the selected song. If the right song is not there, the authors may be wrong: press *Title Only* or
+   *Search Title Only*.
 2. Open the right song there and copy the whole page: press Ctrl+A and then Ctrl+C (Cmd on macOS). For only the number,
    copy the link of the song instead.
 3. The CCLI number is saved to the selected song, and the copyright and authors if it has none. If SongSelect has other
@@ -38,7 +39,7 @@ later 3.1.x**; on any other version it disables itself.
 
 - The list can also show the songs without a copyright, or all songs, to check their authors.
 - The lyrics of the selected song are in a small window that stays on top of the browser, to compare them with the song
-  on SongSelect. It can be moved and resized, and has *Skip Song* and *Use It Anyway* too. Close it, or untick *Show the
+  on SongSelect. It can be moved and resized, and has *Title Only*, *Skip Song* and *Use It Anyway* too. Close it, or untick *Show the
   lyrics on top of the browser*, to do without.
 - When the title is not like the song's, or the song has another number or another song has this one, nothing is saved
   until you press *Use It Anyway*.

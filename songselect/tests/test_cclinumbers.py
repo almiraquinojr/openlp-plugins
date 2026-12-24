@@ -218,7 +218,7 @@ def test_song_added_just_now(manager):
 
 def test_copied_links_are_saved(dialog, manager, open_url):
     dialog.search_button.click()
-    open_url.assert_called_once_with(QtCore.QUrl(search_url('First')))
+    open_url.assert_called_once_with(QtCore.QUrl(search_url('First', ['Writer'])))
     before = manager.get_object_filtered(Song, Song.title == 'First').lyrics
     copy(11, 'first')
     song = manager.get_object_filtered(Song, Song.title == 'First')
@@ -235,6 +235,21 @@ def test_copied_links_are_saved(dialog, manager, open_url):
     dialog.song_list.setCurrentItem(dialog.song_list.topLevelItem(0))
     copy(14, 'first')
     assert number_of(manager, 'First') == '14'
+
+
+@pytest.mark.parametrize('authors, words', [
+    (['Ann One'], 'Song%20Ann%20One'), (['Ann One', 'Bob Two', 'Cy Three'], 'Song%20Ann%20One%20Bob%20Two'),
+    (['Author Unknown'], 'Song'), ([], 'Song')])
+def test_search_url_with_authors(settings, authors, words):
+    assert search_url('Song', authors).endswith('?search=' + words)
+
+
+def test_search_title_only(dialog, open_url):
+    for button in (dialog.title_button, dialog.lyrics_window.title_button):
+        dialog.search_button.click()
+        assert open_url.call_args[0][0] == QtCore.QUrl(search_url('First', ['Writer']))
+        button.click()
+        assert open_url.call_args[0][0] == QtCore.QUrl(search_url('First'))
 
 
 def test_other_text_is_ignored(dialog, manager):
@@ -270,9 +285,9 @@ def test_search_next_is_remembered(dialog, settings, open_url):
 
 
 def test_skip(dialog, open_url):
-    for title in ('Second', 'Third', 'First'):
+    for title, authors in (('Second', []), ('Third', []), ('First', ['Writer'])):
         dialog.skip_button.click()
-        assert current(dialog) == title and open_url.call_args[0][0] == QtCore.QUrl(search_url(title))
+        assert current(dialog) == title and open_url.call_args[0][0] == QtCore.QUrl(search_url(title, authors))
 
 
 def test_song_deleted_meanwhile(dialog, manager):
@@ -291,7 +306,7 @@ def test_browser_does_not_open(dialog, open_url):
     open_url.return_value = False
     with patch.object(QtWidgets.QMessageBox, 'warning') as warning:
         dialog.search_button.click()
-    assert search_url('First') in warning.call_args[0][2]
+    assert search_url('First', ['Writer']) in warning.call_args[0][2]
 
 
 def test_closed_window_ignores_links(dialog, manager):
@@ -360,11 +375,11 @@ def test_lyrics_window_can_be_closed(dialog, settings):
 
 def test_lyrics_window_place_is_remembered(dialog, manager, settings):
     dialog.search_button.click()
-    dialog.lyrics_window.setGeometry(50, 60, 300, 350)
+    dialog.lyrics_window.setGeometry(50, 60, 420, 350)
     dialog.done(0)
     other = CcliNumbersDialog(None, manager)
     other.search_button.click()
-    assert other.lyrics_window.geometry() == QtCore.QRect(50, 60, 300, 350)
+    assert other.lyrics_window.geometry() == QtCore.QRect(50, 60, 420, 350)
     other.done(0)
 
 

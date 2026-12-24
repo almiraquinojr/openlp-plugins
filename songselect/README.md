@@ -31,7 +31,8 @@ later 3.1.x**; on any other version it disables itself.
    and authors of the selected song. If the right song is not there, the authors may be wrong: press *Title Only* or
    *Search Title Only*.
 2. Open the right song there and copy the whole page: press Ctrl+A and then Ctrl+C (Cmd on macOS). For only the number,
-   copy the link of the song instead.
+   copy the link of the song instead. On Windows, *Copy Page* and *Copy Link* in the small window with the lyrics press
+   these keys in the browser for you.
 3. The CCLI number is saved to the selected song, and the copyright and authors if it has none. If SongSelect has other
    authors, choose *Use SongSelect's Authors* or *Keep Mine*.
 4. The search for the next song opens. Untick *Search for the next song when one is done* to go on yourself, and press
@@ -58,4 +59,5 @@ every second for text and ChordPro files with a CCLI number, and hands them to O
 sees your CCLI password and makes no network requests itself.
 
 The window for missing numbers watches the clipboard while it is open, and only uses links and pages of songs on
-SongSelect. It reads the details from the copied text, and does not open or read any page itself.
+SongSelect. It reads the details from the copied text, and does not open or read any page itself. *Copy Page*
+and *Copy Link* only press keys, and only when a browser is the active window.

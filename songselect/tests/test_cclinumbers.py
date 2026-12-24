@@ -31,7 +31,9 @@ from openlp.core.db.manager import DBManager
 from openlp.core.lib.formattingtags import FormattingTags
 from openlp.plugins.songs.lib.db import Author, Song, init_schema
 
-from songselect.lib import cclinumbersdialog
+from songselect import songselectplugin  # noqa: F401 - it has the default settings
+from songselect.lib import browserkeys, cclinumbersdialog
+from songselect.lib.browserkeys import COPY_LINK, COPY_PAGE
 from songselect.lib.cclinumbers import (ALL_SONGS, WITHOUT_NUMBER_OR_COPYRIGHT, author_names, has_other_authors,
                                         is_same_title, read_link, read_page, save_authors, search_url, songs_to_check)
 from songselect.lib.cclinumbersdialog import CcliNumbersDialog
@@ -487,3 +489,64 @@ def test_filter(dialog, manager):
     assert number_of(manager, 'Numbered') == '5' and not dialog.use_button.isHidden()
     copy_text(page(5, 'Another Title'))
     assert get_song(manager, 'Numbered').copyright and current(dialog) == 'Second'
+
+
+# Copying for the user
+
+@pytest.mark.parametrize('program, letters, pressed', [
+    ('chrome.exe', COPY_PAGE, 'AC'), ('firefox.exe', COPY_LINK, 'LC'), ('winword.exe', COPY_PAGE, None),
+    ('', COPY_PAGE, None)])
+def test_keys_only_go_to_a_browser(program, letters, pressed):
+    with patch.object(browserkeys, 'IS_SUPPORTED', True), \
+            patch.object(browserkeys, 'active_program', return_value=program), \
+            patch.object(browserkeys, 'send_keys', return_value=True) as send_keys:
+        assert browserkeys.copy_in_browser(letters) is bool(pressed)
+    if pressed:
+        first, second = map(ord, pressed)
+        send_keys.assert_called_once_with([(0x11, True), (first, True), (first, False), (second, True),
+                                           (second, False), (0x11, False)])
+    else:
+        send_keys.assert_not_called()
+
+
+def test_keys_on_other_systems():
+    with patch.object(browserkeys, 'IS_SUPPORTED', False), patch.object(browserkeys, 'send_keys') as send_keys:
+        assert not browserkeys.copy_in_browser(COPY_PAGE)
+    send_keys.assert_not_called()
+
+
+@pytest.fixture
+def press_keys():
+    with patch.object(cclinumbersdialog, 'copy_in_browser', return_value=True) as press_keys:
+        yield press_keys
+
+
+def test_copy_buttons(dialog, manager, press_keys):
+    window = dialog.lyrics_window
+    window.copy_page_button.click()
+    press_keys.assert_called_once_with(COPY_PAGE)
+    assert dialog.copy_timer.isActive()
+    copy_text(page(101, 'First'))
+    assert number_of(manager, 'First') == '101' and not dialog.copy_timer.isActive()
+    window.copy_link_button.click()
+    press_keys.assert_called_with(COPY_LINK)
+    copy(102, 'second')
+    assert number_of(manager, 'Second') == '102' and not dialog.copy_timer.isActive()
+
+
+def test_copy_without_browser(dialog, press_keys):
+    press_keys.return_value = False
+    dialog.lyrics_window.copy_page_button.click()
+    assert 'in your browser first' in dialog.lyrics_window.status_label.text() and not dialog.copy_timer.isActive()
+
+
+def test_page_button_copies_the_address(dialog, manager, press_keys, qtbot):
+    """With the address bar active, Ctrl+A selects the address: say so, and do not use only the number"""
+    dialog.copy_timer.setInterval(50)
+    dialog.lyrics_window.copy_page_button.click()
+    copy(103, 'first')
+    qtbot.waitUntil(lambda: 'No song was copied' in dialog.status_label.text(), timeout=2000)
+    assert not number_of(manager, 'First')
+    # Copying it again by hand works
+    copy(104, 'first')
+    assert number_of(manager, 'First') == '104'

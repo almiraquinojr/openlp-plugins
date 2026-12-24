@@ -30,6 +30,7 @@ from openlp.core.common.i18n import translate
 from openlp.core.common.registry import Registry
 from openlp.plugins.songs.lib.db import Song
 
+from .browserkeys import COPY_LINK, COPY_PAGE, copy_in_browser
 from .cclinumbers import (ALL_SONGS, WITHOUT_NUMBER, WITHOUT_NUMBER_OR_COPYRIGHT, author_names, has_other_authors,
                           is_same_title, other_song_with_number, read_link, read_page, save_authors, save_details,
                           search_url, songs_to_check)
@@ -39,6 +40,8 @@ log = logging.getLogger(__name__)
 
 # Browsers can put one copied text on the clipboard more than once. The repeats must not go to the next song.
 REPEAT_SECONDS = 2
+# How long the browser gets to copy, in milliseconds
+COPY_TIME = 2500
 
 
 class CcliNumbersDialog(QtWidgets.QDialog):
@@ -63,6 +66,12 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         # The songs that were looked up, and the last text that was used with when that was
         self._done = set()
         self._last_copy = ('', 0)
+        # What the browser was told to copy, until it did
+        self._copying = None
+        self.copy_timer = QtCore.QTimer(self)
+        self.copy_timer.setSingleShot(True)
+        self.copy_timer.setInterval(COPY_TIME)
+        self.copy_timer.timeout.connect(self.on_nothing_copied)
         self.lyrics_window = LyricsWindow(self)
         self.setup_ui()
         self.load_songs()
@@ -146,6 +155,8 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         self.lyrics_window.use_button.clicked.connect(self.on_use_clicked)
         self.lyrics_window.new_authors_button.clicked.connect(self.on_new_authors_clicked)
         self.lyrics_window.keep_authors_button.clicked.connect(self.on_keep_authors_clicked)
+        self.lyrics_window.copy_page_button.clicked.connect(lambda: self.copy_in_browser(COPY_PAGE))
+        self.lyrics_window.copy_link_button.clicked.connect(lambda: self.copy_in_browser(COPY_LINK))
         self.lyrics_window.title_button.clicked.connect(lambda: self.search(title_only=True))
         self.lyrics_window.skip_button.clicked.connect(self.on_skip_clicked)
         self.lyrics_window.closed.connect(lambda: self.lyrics_check_box.setChecked(False))
@@ -272,6 +283,23 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         if self.select_next():
             self.search()
 
+    def copy_in_browser(self, what):
+        """
+        Copy in the browser for the user. What it copies is then used as if the user did it.
+
+        :param what: COPY_PAGE or COPY_LINK.
+        """
+        if copy_in_browser(what):
+            self._copying = what
+            self.copy_timer.start()
+        else:
+            self.show_status(translate('SongSelectPlugin', 'Click on the page in your browser first, and try again.'))
+
+    def on_nothing_copied(self):
+        self._copying = None
+        self.show_status(translate('SongSelectPlugin', 'No song was copied. Open the page of the song, click on an '
+                                                       'empty part of it, and try again.'))
+
     def on_clipboard_changed(self):
         """
         Use what was copied, if it is the link or the page of a song on SongSelect.
@@ -281,6 +309,11 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         item = self.song_list.currentItem()
         if details is None or item is None:
             return
+        if self._copying == COPY_PAGE and read_link(text):
+            # The address bar was active, and not the page: the timer tells the user
+            return
+        self._copying = None
+        self.copy_timer.stop()
         last_text, copied_at = self._last_copy
         self._last_copy = (text, time.monotonic())
         if text == last_text and time.monotonic() - copied_at < REPEAT_SECONDS:
@@ -375,6 +408,7 @@ class CcliNumbersDialog(QtWidgets.QDialog):
             self.search()
 
     def done(self, result):
+        self.copy_timer.stop()
         self.clipboard.dataChanged.disconnect(self.on_clipboard_changed)
         if self.lyrics_window.is_placed:
             self.settings.setValue('songselect/lyrics window', self.lyrics_window.saveGeometry())

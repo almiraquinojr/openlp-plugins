@@ -31,6 +31,8 @@ from openlp.core.display.render import remove_tags
 from openlp.plugins.songs.lib import VerseType
 from openlp.plugins.songs.lib.openlyricsxml import SongXML
 
+from .browserkeys import IS_SUPPORTED
+
 # Where a verse is split over slides: [---], or [--}{--] for a split that is only used when needed
 SLIDE_SPLIT = re.compile(r'\s*\[--(?:-|\}\{--)\]\s*')
 MARGIN = 24
@@ -81,6 +83,18 @@ class LyricsWindow(QtWidgets.QWidget):
         self.status_label.setTextFormat(QtCore.Qt.PlainText)
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
+        copy_buttons = QtWidgets.QHBoxLayout()
+        copy_buttons.addStretch(1)
+        self.copy_page_button = QtWidgets.QPushButton(translate('SongSelectPlugin', 'Copy Page'), self)
+        self.copy_page_button.setToolTip(translate(
+            'SongSelectPlugin', "Use the number, copyright and authors on the song's page that is open in the browser"))
+        self.copy_link_button = QtWidgets.QPushButton(translate('SongSelectPlugin', 'Copy Link'), self)
+        self.copy_link_button.setToolTip(translate(
+            'SongSelectPlugin', "Use only the number of the song's page that is open in the browser"))
+        for button in (self.copy_page_button, self.copy_link_button):
+            button.setVisible(IS_SUPPORTED)
+            copy_buttons.addWidget(button)
+        layout.addLayout(copy_buttons)
         buttons = QtWidgets.QHBoxLayout()
         buttons.addStretch(1)
         self.use_button = QtWidgets.QPushButton(translate('SongSelectPlugin', 'Use It Anyway'), self)
@@ -121,6 +135,8 @@ class LyricsWindow(QtWidgets.QWidget):
         self.use_button.setVisible(needs_confirmation)
         self.new_authors_button.setVisible(asks_authors)
         self.keep_authors_button.setVisible(asks_authors)
+        self.copy_page_button.setVisible(IS_SUPPORTED and not asks_authors)
+        self.copy_link_button.setVisible(IS_SUPPORTED and not asks_authors)
         self.title_button.setVisible(not asks_authors)
         self.skip_button.setVisible(not asks_authors)
 

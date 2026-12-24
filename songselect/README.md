@@ -23,6 +23,21 @@ later 3.1.x**; on any other version it disables itself.
   deleted.
 - **Change Folder...** is for a browser that does not save in your *Downloads* folder. The choice is remembered.
 
+### Find missing CCLI numbers
+
+*Tools > Songs > Find Missing CCLI Numbers...* lists the songs in OpenLP that have no CCLI number.
+
+1. Press *Search in Browser*. SongSelect opens with a search for the selected song.
+2. Find the right song there, and copy its link: right-click its title and copy the link address, or open it and copy
+   the address of the page.
+3. The number is saved to the selected song, and the search for the next one opens. Untick *Search for the next song when
+   a number is saved* to go on yourself, and press *Skip Song* for a song that SongSelect does not have.
+
+- When the link's title is not like the song's, or another song has the number already, nothing is saved until you press
+  *Use It Anyway*.
+- To correct a number, select the song again and copy the right link. Only the CCLI number is changed.
+- On macOS, and on Linux with Wayland, a copied link can be noticed only when you go back to OpenLP.
+
 To get OpenLP's own SongSelect window back, set *SongSelect in Your Browser* to *Inactive* in
 *Settings > Manage Plugins*.
 
@@ -31,3 +46,6 @@ To get OpenLP's own SongSelect window back, set *SongSelect in Your Browser* to 
 While the plugin is active, its menu item takes the place of OpenLP's. The window looks through the download folder
 every second for text and ChordPro files with a CCLI number, and hands them to OpenLP's own importers. The plugin never
 sees your CCLI password and makes no network requests itself.
+
+The window for missing numbers watches the clipboard while it is open, and only uses links of songs on SongSelect: the
+number is part of the link.

@@ -148,6 +148,27 @@ def run():
     list_view = songs.media_item.list_view
     check([list_view.item(row).text() for row in range(list_view.count())] == ['Test Song (Author One and Author Two)'],
           'and in the song list')
+    songs.manager.save_object(Song(title='No Number', lyrics=saved[0].lyrics, search_title='no number@',
+                                   search_lyrics='words'))
+
+    def in_numbers_dialog():
+        dialog = QtWidgets.QApplication.activeModalWidget()
+        try:
+            read_link = sys.modules[type(dialog).__module__].read_link
+            check([dialog.song_list.topLevelItem(row).text(0) for row in range(dialog.song_list.topLevelItemCount())] ==
+                  ['No Number'], 'only the song without a CCLI number is listed')
+            dialog.grab().save(SANDBOX + '/cclinumbers.png')
+            # Not through the clipboard, which is the user's
+            dialog.use_link(read_link('https://songselect.ccli.com/songs/654321/no-number'))
+        except Exception:
+            traceback.print_exc()
+            results.append(False)
+        dialog.reject()
+    check(plugin.numbers_action in songs.song_tools_menu.actions(), 'Tools > Songs has the item for missing numbers')
+    QtCore.QTimer.singleShot(500, in_numbers_dialog)
+    plugin.numbers_action.trigger()
+    check(songs.manager.get_object_filtered(Song, Song.title == 'No Number').ccli_number == '654321',
+          'the number is in the database')
     plugin.toggle_status(PluginStatus.Inactive)
     check(shown() == ['import_songselect_item'], "with the plugin inactive OpenLP's own menu item is back")
 

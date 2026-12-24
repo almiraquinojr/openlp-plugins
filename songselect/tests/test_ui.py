@@ -32,7 +32,7 @@ from openlp.core.common.registry import Registry
 from openlp.core.lib.plugin import PluginStatus
 
 from songselect import songselectplugin
-from songselect.lib import songselectdialog
+from songselect.lib import cclinumbersdialog, songselectdialog
 from songselect.lib.songselectdialog import SONGSELECT_URL, SongSelectDialog
 from songselect.songselectplugin import SongSelectPlugin, is_supported
 
@@ -163,16 +163,20 @@ def test_menu_item(settings, state):
     """The plugin's item takes the place of OpenLP's own while the plugin is active"""
     menu = QtWidgets.QMenu()
     original, last = menu.addAction('CCLI SongSelect'), menu.addAction('Last')
-    Registry().register('songs_plugin', MagicMock(import_songselect_item=original))
+    tools_menu, songs_menu = QtWidgets.QMenu(), QtWidgets.QMenu()
+    Registry().register('songs_plugin', MagicMock(import_songselect_item=original, song_tools_menu=songs_menu))
     plugin = make_plugin()
     assert plugin.status == PluginStatus.Active and plugin.about()
     plugin.add_import_menu_item(menu)
+    plugin.add_tools_menu_item(tools_menu)
     assert menu.actions() == [plugin.songselect_action, original, last]
     assert original.isVisible() and not plugin.songselect_action.isVisible()
     plugin.initialise()
     assert plugin.songselect_action.isVisible() and not original.isVisible()
+    assert songs_menu.actions() == [plugin.numbers_action] and plugin.numbers_action.isVisible()
     plugin.finalise()
     assert original.isVisible() and not plugin.songselect_action.isVisible()
+    assert not plugin.numbers_action.isVisible()
 
 
 @pytest.mark.parametrize('imported, reloads', [(2, 1), (0, 0)])
@@ -189,6 +193,19 @@ def test_song_list_is_reloaded(settings, state, imported, reloads):
     assert on_load.call_count == reloads
 
 
+@pytest.mark.parametrize('saved, reloads', [(2, 1), (0, 0)])
+def test_song_list_is_reloaded_after_numbers(settings, state, saved, reloads):
+    Registry().register('main_window', None)
+    Registry().register('songs_plugin', MagicMock())
+    on_load = MagicMock()
+    Registry().register_function('songs_load_list', on_load)
+    with patch.object(cclinumbersdialog, 'CcliNumbersDialog') as MockedDialog:
+        MockedDialog.return_value.saved_count = saved
+        make_plugin().on_numbers_triggered()
+    MockedDialog.return_value.exec.assert_called_once_with()
+    assert on_load.call_count == reloads
+
+
 def test_songs_plugin_inactive(settings, state):
     Registry().register('main_window', None)
     Registry().register('songs_plugin', MagicMock(is_active=lambda: False))
@@ -197,4 +214,7 @@ def test_songs_plugin_inactive(settings, state):
             patch.object(QtWidgets.QMessageBox, 'information') as information:
         plugin.on_songselect_triggered()
     MockedDialog.assert_not_called()
+    information.assert_called_once()
+    with patch.object(QtWidgets.QMessageBox, 'information') as information:
+        plugin.on_numbers_triggered()
     information.assert_called_once()

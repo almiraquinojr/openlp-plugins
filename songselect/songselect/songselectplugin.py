@@ -27,6 +27,8 @@ rebuilding OpenLP. It uses relative imports so the folder can live anywhere the 
 CCLI's sign-in page no longer works in the browser engine built into OpenLP 3.1.x (Chrome 83): the password field is
 never shown and the Sign in button stays disabled. While this plugin is active, *File > Import > CCLI SongSelect* opens
 its own window, which uses the normal browser instead. OpenLP's window comes back when the plugin is inactive.
+
+*Tools > Songs > Find Missing CCLI Numbers* fills in the numbers of songs that are in OpenLP already.
 """
 import logging
 import re
@@ -46,7 +48,7 @@ from openlp.core.version import get_version
 
 log = logging.getLogger(__name__)
 
-__version__ = '0.1.0'
+__version__ = '0.2.0'
 
 # The 3.1.x releases this plugin was written for: 3.1.7 and later
 SUPPORTED_SERIES = (3, 1)
@@ -57,6 +59,7 @@ Settings.extend_default_settings({
     # Active from the start: it replaces something that does not work
     'songselect/status': PluginStatus.Active,
     'songselect/download folder': '',    # Empty: the user's Downloads folder
+    'songselect/search next song': True,
 })
 
 
@@ -82,6 +85,7 @@ class SongSelectPlugin(Plugin):
         # After the Songs plugin (-10), whose menu item this one stands in for
         self.weight = -5
         self.songselect_action = None
+        self.numbers_action = None
         # UiIcons() first, as it sets qtawesome's default colour from the palette
         UiIcons()
         self.icon_path = qta.icon('mdi.cloud-download', **({'color': 'white'} if is_ui_theme_dark() else {}))
@@ -98,7 +102,7 @@ class SongSelectPlugin(Plugin):
     def about():
         return translate('SongSelectPlugin', '<strong>SongSelect in Your Browser</strong><br />Imports songs from '
                          'CCLI SongSelect. You sign in and download songs in your normal browser, and OpenLP picks '
-                         'them up.')
+                         'them up. It also helps to find the CCLI numbers your songs do not have yet.')
 
     def set_plugin_text_strings(self):
         """
@@ -126,8 +130,24 @@ class SongSelectPlugin(Plugin):
         # Before None is at the end
         import_menu.insertAction(self._original_action(), self.songselect_action)
 
+    def add_tools_menu_item(self, tools_menu):
+        """
+        Add the menu item for missing CCLI numbers, to the Songs plugin's own menu if it is there.
+
+        :param tools_menu: The Tools menu.
+        """
+        menu = getattr(Registry().get('songs_plugin'), 'song_tools_menu', None) or tools_menu
+        self.numbers_action = create_action(
+            menu, 'songSelectNumbersAction',
+            text=translate('SongSelectPlugin', 'Find Missing &CCLI Numbers...'),
+            statustip=translate('SongSelectPlugin', 'Find the CCLI numbers of your songs on SongSelect, using your '
+                                                    'browser.'),
+            visible=False, triggers=self.on_numbers_triggered)
+        menu.addAction(self.numbers_action)
+
     def _use_browser(self, use_browser):
         self.songselect_action.setVisible(use_browser)
+        self.numbers_action.setVisible(use_browser)
         original = self._original_action()
         if original is not None:
             original.setVisible(not use_browser)
@@ -140,21 +160,48 @@ class SongSelectPlugin(Plugin):
         super().finalise()
         self._use_browser(False)
 
+    def _songs_manager(self, title):
+        """
+        The Songs plugin's database manager. If that plugin is not active, tell the user and return None.
+
+        :param title: The title of the message.
+        """
+        songs_plugin = Registry().get('songs_plugin')
+        if songs_plugin is None or not songs_plugin.is_active():
+            QtWidgets.QMessageBox.information(
+                self.main_window, title,
+                translate('SongSelectPlugin', 'Set the Songs plugin to Active in Settings > Manage Plugins first.'))
+            return None
+        return songs_plugin.manager
+
     def on_songselect_triggered(self):
         """
         Show the SongSelect window, and the imported songs once it closes.
         """
         from .lib.songselectdialog import SongSelectDialog
-        songs_plugin = Registry().get('songs_plugin')
-        if songs_plugin is None or not songs_plugin.is_active():
-            QtWidgets.QMessageBox.information(
-                self.main_window, translate('SongSelectPlugin', 'CCLI SongSelect'),
-                translate('SongSelectPlugin', 'Set the Songs plugin to Active in Settings > Manage Plugins first.'))
+        manager = self._songs_manager(translate('SongSelectPlugin', 'CCLI SongSelect'))
+        if manager is None:
             return
-        dialog = SongSelectDialog(self.main_window, songs_plugin.manager)
+        dialog = SongSelectDialog(self.main_window, manager)
         try:
             dialog.exec()
         finally:
             if dialog.imported_count:
+                Registry().execute('songs_load_list')
+            dialog.deleteLater()
+
+    def on_numbers_triggered(self):
+        """
+        Show the window for missing CCLI numbers, and reload the songs once it closes.
+        """
+        from .lib.cclinumbersdialog import CcliNumbersDialog
+        manager = self._songs_manager(translate('SongSelectPlugin', 'Find Missing CCLI Numbers'))
+        if manager is None:
+            return
+        dialog = CcliNumbersDialog(self.main_window, manager)
+        try:
+            dialog.exec()
+        finally:
+            if dialog.saved_count:
                 Registry().execute('songs_load_list')
             dialog.deleteLater()

@@ -50,6 +50,7 @@ Free Worship Apps
 
 Search SongSelect
 
+Search Title, Artist, Lyric, or a combination
 
 {title}
 BASED ON RECORDING
@@ -115,6 +116,12 @@ def test_read_page(line_end):
     assert (details.ccli_number, details.title) == ('7', 'My Song')
     assert details.authors == ['Ann One', 'Bob Two Jr.', 'Cy Three']
     assert details.copyright == '\u00a9 2016 Some Music; Other Music'
+
+
+def test_read_page_without_search_hint():
+    """Not every browser copies the hint in the search box. A title can start like it."""
+    text = page(7, 'Search Me, O God').replace('Search Title, Artist, Lyric, or a combination\n', '')
+    assert read_page(text).title == 'Search Me, O God'
 
 
 def test_read_page_without_copyright():

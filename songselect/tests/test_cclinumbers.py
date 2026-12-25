@@ -32,7 +32,7 @@ from openlp.core.lib.formattingtags import FormattingTags
 from openlp.plugins.songs.lib.db import Author, Song, init_schema
 
 from songselect import songselectplugin  # noqa: F401 - it has the default settings
-from songselect.lib import browserkeys, cclinumbersdialog
+from songselect.lib import browserkeys, cclinumbersdialog, lyricswindow
 from songselect.lib.browserkeys import COPY_LINK, COPY_PAGE
 from songselect.lib.cclinumbers import (ALL_SONGS, WITHOUT_NUMBER_OR_COPYRIGHT, author_names, has_other_authors,
                                         is_same_title, read_link, read_page, save_authors, search_url, songs_to_check)
@@ -663,7 +663,8 @@ def browser():
             patch.object(browserkeys, 'activate_browser', return_value=True), \
             patch.object(browserkeys, 'active_program',
                          side_effect=lambda: 'chrome.exe' if browser.is_active else ''), \
-            patch.object(browserkeys, 'send_keys', side_effect=browser.send_keys):
+            patch.object(browserkeys, 'send_keys', side_effect=browser.send_keys), \
+            patch.object(lyricswindow, 'keep_inactive'):   # Needs the real Windows
         yield browser
 
 

@@ -30,10 +30,10 @@ from openlp.core.common.i18n import translate
 from openlp.core.common.registry import Registry
 from openlp.plugins.songs.lib.db import Song
 
-from .browserkeys import COPY_LINK, COPY_PAGE, copy_in_browser
-from .cclinumbers import (ALL_SONGS, WITHOUT_NUMBER, WITHOUT_NUMBER_OR_COPYRIGHT, author_names, has_other_authors,
-                          is_same_title, other_song_with_number, read_link, read_page, save_authors, save_details,
-                          search_url, songs_to_check)
+from .browserkeys import COPY_LINK, COPY_PAGE, BrowserTab, copy_in_browser
+from .cclinumbers import (ALL_SONGS, WEBSITE, WITHOUT_NUMBER, WITHOUT_NUMBER_OR_COPYRIGHT, author_names, has_authors,
+                          has_other_authors, is_same_title, other_song_with_number, read_link, read_page,
+                          save_authors, save_details, search_url, songs_to_check)
 from .lyricswindow import LyricsWindow, lyrics_html
 
 log = logging.getLogger(__name__)
@@ -72,6 +72,8 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         self.copy_timer.setSingleShot(True)
         self.copy_timer.setInterval(COPY_TIME)
         self.copy_timer.timeout.connect(self.on_nothing_copied)
+        self.browser_tab = BrowserTab(self, WEBSITE)
+        self.browser_tab.failed.connect(self.open_new_tab)
         self.lyrics_window = LyricsWindow(self)
         self.setup_ui()
         self.load_songs()
@@ -159,7 +161,7 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         self.lyrics_window.copy_link_button.clicked.connect(lambda: self.copy_in_browser(COPY_LINK))
         self.lyrics_window.title_button.clicked.connect(lambda: self.search(title_only=True))
         self.lyrics_window.skip_button.clicked.connect(self.on_skip_clicked)
-        self.lyrics_window.closed.connect(lambda: self.lyrics_check_box.setChecked(False))
+        self.lyrics_window.closed.connect(self.on_lyrics_closed)
 
     def load_songs(self):
         self.song_list.blockSignals(True)
@@ -224,10 +226,27 @@ class CcliNumbersDialog(QtWidgets.QDialog):
             # The user is in the browser: flash OpenLP in the taskbar
             QtWidgets.QApplication.alert(self)
 
-    def on_song_changed(self, current, _previous):
+    @staticmethod
+    def missing_text(song):
+        """
+        What a song does not have yet of the details that SongSelect has.
+        """
+        missing = []
+        if not (song.ccli_number or '').strip():
+            missing.append(translate('SongSelectPlugin', 'CCLI number'))
+        if not (song.copyright or '').strip():
+            missing.append(translate('SongSelectPlugin', 'copyright'))
+        if not has_authors(song):
+            missing.append(translate('SongSelectPlugin', 'authors'))
+        if not missing:
+            return translate('SongSelectPlugin', 'Nothing is missing')
+        return translate('SongSelectPlugin', 'Missing: {details}').format(details=', '.join(missing))
+
+    def on_song_changed(self, _current, _previous):
         song = self._current_song()
         if song is not None:
-            self.lyrics_window.show_song(song.title, current.text(1), lyrics_html(song))
+            self.lyrics_window.show_song(song.title, ', '.join(author_names(song)), self.missing_text(song),
+                                         lyrics_html(song))
         # What was asked was about the song selected before
         if self._held is not None or self._new_authors is not None:
             self.show_status(self.songs_left_text())
@@ -238,6 +257,15 @@ class CcliNumbersDialog(QtWidgets.QDialog):
             self.show_lyrics()
         else:
             self.lyrics_window.hide()
+
+    def on_lyrics_closed(self):
+        """
+        Keep the lyrics away until this window is opened again. Only the check box turns them off for good.
+        """
+        self.lyrics_check_box.blockSignals(True)
+        self.lyrics_check_box.setChecked(False)
+        self.lyrics_check_box.blockSignals(False)
+        self.lyrics_window.hide()
 
     def show_lyrics(self):
         """
@@ -258,12 +286,19 @@ class CcliNumbersDialog(QtWidgets.QDialog):
             return
         song = self._current_song()
         url = search_url(item.text(0), author_names(song) if song and not title_only else ())
+        if not self.browser_tab.open(url):
+            self.open_new_tab(url)
+        self.show_lyrics()
+
+    def open_new_tab(self, url):
+        """
+        Open a page in a new tab, for when SongSelect is not in the one that is open.
+        """
         if not QtGui.QDesktopServices.openUrl(QtCore.QUrl(url)):
             QtWidgets.QMessageBox.warning(
                 self, self.windowTitle(),
                 translate('SongSelectPlugin', 'The browser could not be opened. Go to {url} yourself: what you '
                                               'copy is still used.').format(url=url))
-        self.show_lyrics()
 
     def select_next(self):
         """
@@ -289,6 +324,9 @@ class CcliNumbersDialog(QtWidgets.QDialog):
 
         :param what: COPY_PAGE or COPY_LINK.
         """
+        if self.browser_tab.is_busy:
+            # The page is about to change
+            return
         if copy_in_browser(what):
             self._copying = what
             self.copy_timer.start()
@@ -304,6 +342,9 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         """
         Use what was copied, if it is the link or the page of a song on SongSelect.
         """
+        if self.browser_tab.is_busy:
+            # That was not the user
+            return
         text = self.clipboard.text()
         details = read_link(text) or read_page(text)
         item = self.song_list.currentItem()
@@ -359,6 +400,7 @@ class CcliNumbersDialog(QtWidgets.QDialog):
         self._done.add(item.data(0, QtCore.Qt.UserRole))
         song = self._current_song()
         self.show_song(item, song)
+        self.lyrics_window.show_details(item.text(1), self.missing_text(song))
         if has_other_authors(song, details.authors):
             self.show_status(translate(
                 'SongSelectPlugin', 'Saved {number} to "{title}". Its authors are different.\nYours: {yours}\n'
@@ -410,6 +452,7 @@ class CcliNumbersDialog(QtWidgets.QDialog):
     def done(self, result):
         self.copy_timer.stop()
         self.clipboard.dataChanged.disconnect(self.on_clipboard_changed)
+        self.browser_tab.cancel()
         if self.lyrics_window.is_placed:
             self.settings.setValue('songselect/lyrics window', self.lyrics_window.saveGeometry())
         self.lyrics_window.hide()

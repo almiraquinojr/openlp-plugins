@@ -33,7 +33,8 @@ from openlp.core.common.i18n import get_natural_key
 from openlp.plugins.songs.lib.db import Author, Song
 from openlp.plugins.songs.lib.ui import SongStrings
 
-SEARCH_URL = 'https://songselect.ccli.com/search/results?search={words}'
+WEBSITE = 'https://songselect.ccli.com/'
+SEARCH_URL = WEBSITE + 'search/results?search={words}'
 # More authors only make it likelier that one is wrong, which hides the right song
 MAX_SEARCH_AUTHORS = 2
 # The whole text has to be the link: other text on the clipboard is none of our business
@@ -44,6 +45,8 @@ SAME_TITLE = 0.75
 
 # The page's own words, from its English version. The search box is just above the song.
 PAGE_TOP = 'Search SongSelect'
+# Chrome copies the hint in the empty search box too
+PAGE_SEARCH_HINT = 'Search Title, Artist, Lyric, or a combination'
 PAGE_NUMBER = re.compile(r'^Song Number\s*:?\s*(\d+)[^\S\n]*$', re.MULTILINE)
 PAGE_HEADING = re.compile(r'(Author|Theme|Translation|Catalog(?:ue)?|Copyright|Administrator)s?')
 PAGE_BUTTON = re.compile(r'\s*Click To Copy\s*$', re.IGNORECASE)
@@ -108,7 +111,8 @@ def read_page(text):
     if not number:
         return None
     above = text[:number.start()].rpartition(PAGE_TOP)[2]
-    title = next((line.strip() for line in above.split('\n') if line.strip()), '')
+    lines = (line.strip() for line in above.split('\n'))
+    title = next((line for line in lines if line and line != PAGE_SEARCH_HINT), '')
     sections = {}
     section = None
     for line in text[number.end():].split('\n'):
@@ -190,6 +194,11 @@ def author_names(song):
     return list(dict.fromkeys(author.display_name for author in song.authors))
 
 
+def has_authors(song):
+    """Whether a song has authors. OpenLP gives a song without any an unknown one."""
+    return not set(author_names(song)) <= {SongStrings().AuthorUnknown}
+
+
 def has_other_authors(song, names):
     """
     Whether SongSelect's authors are not the ones OpenLP has. Their order, accents and capitals do not matter.
@@ -235,7 +244,7 @@ def save_details(manager, song_id, details):
     song.ccli_number = details.ccli_number
     if details.copyright and not (song.copyright or '').strip():
         song.copyright = details.copyright
-    if details.authors and set(author_names(song)) <= {SongStrings().AuthorUnknown}:
+    if details.authors and not has_authors(song):
         _set_authors(manager, song, details.authors)
     return manager.save_object(song)
 

@@ -32,7 +32,7 @@ from openlp.core.lib.formattingtags import FormattingTags
 from openlp.plugins.songs.lib.db import Author, Song, init_schema
 
 from songselect import songselectplugin  # noqa: F401 - it has the default settings
-from songselect.lib import browserkeys, cclinumbersdialog
+from songselect.lib import browserkeys, cclinumbersdialog, lyricswindow
 from songselect.lib.browserkeys import COPY_LINK, COPY_PAGE
 from songselect.lib.cclinumbers import (ALL_SONGS, WITHOUT_NUMBER_OR_COPYRIGHT, author_names, has_other_authors,
                                         is_same_title, read_link, read_page, save_authors, search_url, songs_to_check)
@@ -50,6 +50,7 @@ Free Worship Apps
 
 Search SongSelect
 
+Search Title, Artist, Lyric, or a combination
 
 {title}
 BASED ON RECORDING
@@ -117,6 +118,12 @@ def test_read_page(line_end):
     assert details.copyright == '\u00a9 2016 Some Music; Other Music'
 
 
+def test_read_page_without_search_hint():
+    """Not every browser copies the hint in the search box. A title can start like it."""
+    text = page(7, 'Search Me, O God').replace('Search Title, Artist, Lyric, or a combination\n', '')
+    assert read_page(text).title == 'Search Me, O God'
+
+
 def test_read_page_without_copyright():
     """The copyright of the website is not that of the song"""
     assert read_page(page(7, 'My Song', copyright='')).copyright == ''
@@ -180,7 +187,16 @@ def dialog(manager, open_url):
     QtWidgets.QApplication.clipboard().setText(LINK.format(number=99, title='first'))
     dialog = CcliNumbersDialog(None, manager)
     yield dialog
+    dialog.browser_tab.cancel()
     sip.delete(dialog)
+
+
+@pytest.fixture(autouse=True)
+def no_real_keys():
+    """The tests never press keys in the browser of whoever runs them. There is no browser, unless a test has one"""
+    with patch.object(browserkeys, 'send_keys', side_effect=AssertionError), \
+            patch.object(browserkeys, 'activate_browser', return_value=False):
+        yield
 
 
 def copy_text(text):
@@ -366,13 +382,37 @@ def test_confirm_in_lyrics_window(dialog, manager):
 
 
 def test_lyrics_window_can_be_closed(dialog, settings):
+    """It is back the next time, unless the user turns it off with the check box"""
     dialog.search_button.click()
     dialog.lyrics_window.closed.emit()
-    assert dialog.lyrics_window.isHidden() and settings.value('songselect/show lyrics') is False
+    assert dialog.lyrics_window.isHidden() and not dialog.lyrics_check_box.isChecked()
+    assert settings.value('songselect/show lyrics') is True
     dialog.search_button.click()
     assert dialog.lyrics_window.isHidden()
     dialog.lyrics_check_box.click()
     assert dialog.lyrics_window.isVisible()
+    dialog.lyrics_check_box.click()
+    assert dialog.lyrics_window.isHidden() and settings.value('songselect/show lyrics') is False
+
+
+def test_lyrics_window_does_not_grow_for_hidden_buttons(dialog):
+    dialog.search_button.click()
+    window = dialog.lyrics_window
+    width = window.width()
+    window.show_status('Saved', False, True)
+    QtWidgets.QApplication.processEvents()
+    assert window.width() == max(width, window.minimumSizeHint().width())
+
+
+def test_lyrics_window_stays_on_the_screen(dialog):
+    """Buttons can be wider in another language"""
+    dialog.search_button.click()
+    window = dialog.lyrics_window
+    width = window.width()
+    window.new_authors_button.setText('W' * 25)
+    window.show_status('Saved', False, True)
+    assert window.width() > width
+    assert window.frameGeometry().right() <= window.screen().availableGeometry().right()
 
 
 def test_lyrics_window_place_is_remembered(dialog, manager, settings):
@@ -511,7 +551,8 @@ def pressed(qapp):
     ('chrome.exe', COPY_PAGE, ['F6', 'A', 'C']), ('firefox.exe', COPY_PAGE, ['A', 'C']),
     ('chrome.exe', COPY_LINK, ['L', 'C'])])
 def test_keys_in_a_browser(pressed, qtbot, program, keys, expected):
-    with patch.object(browserkeys, 'active_program', return_value=program):
+    with patch.object(browserkeys, 'active_program', return_value=program), \
+            patch.object(browserkeys, 'activate_browser', return_value=True):
         assert browserkeys.copy_in_browser(keys)
         qtbot.waitUntil(lambda: len(pressed) == len(expected), timeout=2000)
     assert pressed == expected
@@ -569,3 +610,123 @@ def test_page_button_copies_the_address(dialog, manager, press_keys, qtbot):
     # Copying it again by hand works
     copy(104, 'first')
     assert number_of(manager, 'First') == '104'
+
+
+# What is missing
+
+def test_missing_details(dialog, manager):
+    label = dialog.lyrics_window.missing_label
+    assert label.text() == 'Missing: CCLI number, copyright'
+    # The line is right while the user is asked about the authors
+    copy_text(page(111, 'First', 'Ann One'))
+    assert current(dialog) == 'First' and label.text() == 'Nothing is missing'
+    dialog.keep_authors_button.click()
+    assert current(dialog) == 'Second' and label.text() == 'Missing: CCLI number, copyright, authors'
+    copy(112, 'second')
+    dialog.song_list.setCurrentItem(dialog.song_list.topLevelItem(1))
+    assert label.text() == 'Missing: copyright, authors'
+
+
+def test_unknown_author_is_missing(manager):
+    song = Song(ccli_number='1', copyright='Mine')
+    song.add_author(Author(display_name='Author Unknown'), '')
+    assert CcliNumbersDialog.missing_text(song) == 'Missing: authors'
+
+
+# Searching in the same tab
+
+class Browser(object):
+    """A browser with one tab, that does what the keys tell it"""
+    def __init__(self, address):
+        self.address = address
+        self.typed = ''
+        self.is_active = True
+
+    def send_keys(self, keys):
+        clipboard = QtWidgets.QApplication.clipboard()
+        letters = [chr(key) for key, is_down in keys if is_down and key != browserkeys.KEY_CONTROL]
+        if letters == ['L']:
+            self.typed = self.address
+        elif letters == ['C']:
+            clipboard.setText(self.typed)
+        elif letters == ['V']:
+            self.typed = clipboard.text()
+        elif letters == [chr(browserkeys.KEY_ENTER)]:
+            self.address = self.typed
+        return True
+
+
+@pytest.fixture
+def browser():
+    browser = Browser(LINK.format(number=1, title='some-song'))
+    with patch.object(browserkeys, 'IS_SUPPORTED', True), patch.object(browserkeys, 'KEY_DELAY', 5), \
+            patch.object(browserkeys, 'activate_browser', return_value=True), \
+            patch.object(browserkeys, 'active_program',
+                         side_effect=lambda: 'chrome.exe' if browser.is_active else ''), \
+            patch.object(browserkeys, 'send_keys', side_effect=browser.send_keys), \
+            patch.object(lyricswindow, 'keep_inactive'):   # Needs the real Windows
+        yield browser
+
+
+def wait_for_tab(dialog, qtbot):
+    qtbot.waitUntil(lambda: not dialog.browser_tab.is_busy, timeout=2000)
+
+
+def test_search_in_same_tab(dialog, manager, browser, open_url, qtbot):
+    copy_text('Something of mine')
+    dialog.search_button.click()
+    wait_for_tab(dialog, qtbot)
+    assert browser.address == search_url('First', ['Writer'])
+    open_url.assert_not_called()
+    # The address of the tab was not used as a link the user copied, and the clipboard is as it was
+    assert dialog.saved_count == 0 and dialog.use_button.isHidden()
+    assert QtWidgets.QApplication.clipboard().text() == 'Something of mine'
+    # Going on to the next song does the same
+    copy(121, 'first')
+    wait_for_tab(dialog, qtbot)
+    assert number_of(manager, 'First') == '121' and browser.address == search_url('Second')
+    assert dialog.saved_count == 1 and dialog.use_button.isHidden() and current(dialog) == 'Second'
+
+
+@pytest.mark.parametrize('address', ['https://example.com/', 'https://example.com/?a=https://songselect.ccli.com/',
+                                     'https://songselect.ccli.com.example.com/', ''])
+def test_other_tabs_are_left_alone(dialog, browser, open_url, qtbot, address):
+    """Not even when an address of SongSelect was copied before"""
+    copy_text(search_url('Old'))
+    browser.address = address
+    dialog.search_button.click()
+    wait_for_tab(dialog, qtbot)
+    assert browser.address == address
+    open_url.assert_called_once_with(QtCore.QUrl(search_url('First', ['Writer'])))
+
+
+def test_browser_goes_away(dialog, browser, open_url, qtbot):
+    dialog.search_button.click()
+    browser.is_active = False
+    wait_for_tab(dialog, qtbot)
+    open_url.assert_called_once_with(QtCore.QUrl(search_url('First', ['Writer'])))
+
+
+def test_skip_quickly(dialog, browser, open_url, qtbot):
+    """Only the last search counts"""
+    dialog.skip_button.click()
+    dialog.skip_button.click()
+    qtbot.waitUntil(lambda: browser.address == search_url('Third'), timeout=2000)
+    wait_for_tab(dialog, qtbot)
+    open_url.assert_not_called()
+
+
+def test_copy_button_while_the_page_changes(dialog, browser, press_keys):
+    dialog.search_button.click()
+    dialog.lyrics_window.copy_page_button.click()
+    press_keys.assert_not_called()
+
+
+def test_close_while_the_page_changes(dialog, browser, open_url, qtbot):
+    copy_text('Something of mine')
+    address = browser.address
+    dialog.search_button.click()
+    dialog.done(0)
+    qtbot.wait(60)
+    assert browser.address == address and QtWidgets.QApplication.clipboard().text() == 'Something of mine'
+    open_url.assert_not_called()

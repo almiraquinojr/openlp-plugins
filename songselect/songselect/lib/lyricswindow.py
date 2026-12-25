@@ -76,6 +76,13 @@ class LyricsWindow(QtWidgets.QWidget):
         self.authors_label.setTextFormat(QtCore.Qt.PlainText)
         self.authors_label.setWordWrap(True)
         layout.addWidget(self.authors_label)
+        self.missing_label = QtWidgets.QLabel(self)
+        self.missing_label.setTextFormat(QtCore.Qt.PlainText)
+        self.missing_label.setWordWrap(True)
+        font = self.missing_label.font()
+        font.setBold(True)
+        self.missing_label.setFont(font)
+        layout.addWidget(self.missing_label)
         self.lyrics_edit = QtWidgets.QTextEdit(self)
         self.lyrics_edit.setReadOnly(True)
         layout.addWidget(self.lyrics_edit, 1)
@@ -113,16 +120,26 @@ class LyricsWindow(QtWidgets.QWidget):
         buttons.addWidget(self.skip_button)
         layout.addLayout(buttons)
 
-    def show_song(self, title, authors, lyrics):
+    def show_song(self, title, authors, missing, lyrics):
         """
         Show another song.
 
         :param lyrics: The lyrics as HTML.
         """
         self.setWindowTitle(title)
+        self.show_details(authors, missing)
+        self.lyrics_edit.setHtml(lyrics)
+
+    def show_details(self, authors, missing):
+        """
+        Show the details of the song above its lyrics.
+
+        :param authors: The names of its authors.
+        :param missing: Which details it does not have.
+        """
         self.authors_label.setText(authors)
         self.authors_label.setVisible(bool(authors))
-        self.lyrics_edit.setHtml(lyrics)
+        self.missing_label.setText(missing)
 
     def show_status(self, text, needs_confirmation, asks_authors):
         """
@@ -131,14 +148,27 @@ class LyricsWindow(QtWidgets.QWidget):
         :param needs_confirmation: Whether the user has to confirm that the right song was copied.
         :param asks_authors: Whether the user has to choose between two lists of authors.
         """
+        size = self.size()
         self.status_label.setText(text)
-        self.use_button.setVisible(needs_confirmation)
-        self.new_authors_button.setVisible(asks_authors)
-        self.keep_authors_button.setVisible(asks_authors)
-        self.copy_page_button.setVisible(IS_SUPPORTED and not asks_authors)
-        self.copy_link_button.setVisible(IS_SUPPORTED and not asks_authors)
-        self.title_button.setVisible(not asks_authors)
-        self.skip_button.setVisible(not asks_authors)
+        buttons = {self.use_button: needs_confirmation, self.new_authors_button: asks_authors,
+                   self.keep_authors_button: asks_authors, self.copy_page_button: IS_SUPPORTED and not asks_authors,
+                   self.copy_link_button: IS_SUPPORTED and not asks_authors, self.title_button: not asks_authors,
+                   self.skip_button: not asks_authors}
+        # First hide, then show: the window grows at once to fit all buttons that are visible, and stays that wide
+        for button, is_visible in sorted(buttons.items(), key=lambda item: item[1]):
+            button.setVisible(is_visible)
+        self.layout().activate()
+        if self.isVisible() and self.size() != size:
+            self.keep_on_screen()
+
+    def keep_on_screen(self):
+        """
+        Move the window back if it has grown over the right or bottom edge of its screen.
+        """
+        area = self.screen().availableGeometry()
+        frame = self.frameGeometry()
+        self.move(max(area.left(), min(frame.left(), area.right() + 1 - frame.width())),
+                  max(area.top(), min(frame.top(), area.bottom() + 1 - frame.height())))
 
     def place(self, geometry):
         """

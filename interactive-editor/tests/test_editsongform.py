@@ -27,7 +27,8 @@ import pytest
 from PyQt5 import QtCore, QtWidgets
 
 from interactiveeditor.lib.editsongform import InteractiveEditSongForm
-from interactiveeditor.lib.slideeditor import TEXT_SIZES
+from interactiveeditor.lib.backgrounds import BackgroundStore, Part
+from interactiveeditor.lib.slideeditor import ONLY, TEXT_SIZES
 from openlp.core.common.registry import Registry
 from openlp.core.lib.theme import Theme
 
@@ -37,18 +38,17 @@ MODE_ERROR_BOX = 'interactiveeditor.lib.editorform.critical_error_message_box'
 
 @pytest.fixture
 def form(settings, state):
-    """The song form, with the plugin active and no real preview display"""
+    """The song form, with the plugin active"""
     main_window = QtWidgets.QMainWindow()
     Registry().register('main_window', main_window)
     Registry().register('theme_manager', MagicMock(get_global_theme=Theme, get_theme_data=lambda name: Theme()))
     Registry().register('interactive_editor_plugin', MagicMock(is_active=MagicMock(return_value=True)))
     settings.extend_default_settings({'interactive_editor/interactive mode': False,
-                                      'interactive_editor/geometry': QtCore.QByteArray(),
+                                      'interactive_editor/window': QtCore.QByteArray(),
                                       'interactive_editor/lyrics split': QtCore.QByteArray(),
                                       'interactive_editor/text size': 150})
     edit_form = InteractiveEditSongForm(MagicMock(), main_window, MagicMock())
     assert edit_form.has_interactive_mode
-    edit_form.interactive_editor.setup_preview = MagicMock()
     yield edit_form
     edit_form.interactive_editor.cleanup()
     edit_form.close()
@@ -107,15 +107,15 @@ def test_tools_are_on_the_interactive_lyrics_box(form):
     assert toolbar.geometry().bottom() < text_edit.geometry().top()
 
 
-def test_lyrics_and_preview_panels_line_up(form):
-    """The frame around the tools and the lyrics starts level with the preview's frame"""
+def test_lyrics_and_slides_line_up(form):
+    """The frame around the tools and the lyrics starts level with the grid's frame"""
     form.show()
     form.on_mode_toggle()
     QtWidgets.QApplication.processEvents()
     editor = form.interactive_editor
-    tops = [frame.mapTo(form, frame.rect().topLeft()).y() for frame in (editor.text_container, editor.preview_frame)]
+    tops = [frame.mapTo(form, frame.rect().topLeft()).y() for frame in (editor.text_container, editor.slide_list.list)]
     assert tops[0] == tops[1]
-    assert editor.text_container.frameShape() == editor.preview_frame.frameShape()
+    assert editor.text_container.frameShape() == editor.slide_list.list.frameShape()
 
 
 def test_mode_switch_fits_in_the_tab_bar(form):
@@ -275,28 +275,28 @@ def test_interactive_size(form, settings):
     assert form.size().width() > classic_size.width() and form.size().height() > classic_size.height()
     form.on_mode_toggle()
     assert form.size() == classic_size
-    assert not settings.value('interactive_editor/geometry').isEmpty()
+    assert not settings.value('interactive_editor/window').isEmpty()
     assert not settings.value('interactive_editor/lyrics split').isEmpty()
 
 
-def test_slide_gets_the_room(form, qtbot):
-    """The lyrics get 40% of the width and larger text, the slide the rest, with the slide strip at the bottom"""
+def test_slides_get_the_room(form, qtbot):
+    """The lyrics get 40% of the width and larger text, the slides the rest, with the backgrounds at the bottom"""
     form.show()
     _to_interactive(form, '[Verse 1]\nOne')
     form.resize(1100, 760)
     editor = form.interactive_editor
     qtbot.waitUntil(lambda: editor.width() > 1000)
-    lyrics, preview = editor.text_container, editor.preview_frame
+    lyrics, slides = editor.text_container, editor.slide_list
     assert lyrics.width() / editor.width() == pytest.approx(0.4, abs=0.01)
-    assert preview.width() / editor.width() == pytest.approx(0.6, abs=0.01)
-    assert preview.height() > editor.height() * 0.6
+    assert slides.width() / editor.width() == pytest.approx(0.6, abs=0.01)
+    assert slides.height() > editor.height() * 0.6
     assert editor.text_edit.font().pointSizeF() > form.title_edit.font().pointSizeF() * 1.4
     assert lyrics.height() == editor.height()
-    assert editor.slide_list.geometry().bottom() == editor.preview_container.rect().bottom()
+    assert editor.background_tray.geometry().bottom() == editor.slides_container.rect().bottom()
     # A larger window keeps the proportions
-    preview_size = preview.size()
+    size = slides.size()
     form.resize(1300, 900)
-    qtbot.waitUntil(lambda: preview.width() > preview_size.width() and preview.height() > preview_size.height())
+    qtbot.waitUntil(lambda: slides.width() > size.width() and slides.height() > size.height())
     assert lyrics.width() / editor.width() == pytest.approx(0.4, abs=0.01)
 
 
@@ -359,3 +359,47 @@ def test_failed_setup_leaves_the_normal_form(settings, state):
     assert not form.is_interactive
     assert form.warning_label.text() == form.no_verse_order_entered_warning
     form.reject()
+
+
+def test_backgrounds_are_saved_with_the_song(form):
+    """They survive switching modes and editing in the verse list, and are saved with the number of the song"""
+    song = form.song = MagicMock(id=5, title='Song')
+    _set_verses(form, [('v1', 'One\n[--}{--]\nTwo'), ('c1', 'Three')])
+    BackgroundStore().save('songs', 5, 'Song', [Part('v1', 'Two', 'color:#ff0000')])
+    form._load_backgrounds(5, 'Song')
+    form.on_mode_toggle()
+    assert [part.background for part in form.interactive_editor.get_parts()] == [None, 'color:#ff0000', None]
+    form.interactive_editor.refresh_slides()
+    form.interactive_editor.set_slide_background(2, ONLY, 'color:#0000ff')
+    form.on_mode_toggle()
+    form.verse_list_widget.item(0, 0).setText('Zero\n[--}{--]\nOne\n[--}{--]\nTwo')
+    with patch('openlp.plugins.songs.forms.editsongform.EditSongForm.save_song'):
+        form.save_song()
+    parts = [('v1', 'Zero'), ('v1', 'One'), ('v1', 'Two'), ('c1', 'Three')]
+    assert BackgroundStore().load('songs', song.id, 'Song', parts) == [None, None, 'color:#ff0000', 'color:#0000ff']
+
+
+def test_cancel_saves_no_backgrounds(form):
+    form.song = MagicMock(id=5, title='Song')
+    form.show()
+    _to_interactive(form, '[Verse 1]\nOne')
+    form.interactive_editor.set_slide_background(0, ONLY, 'color:#0000ff')
+    form.reject()
+    assert not BackgroundStore().path.exists()
+    form.new_song()
+    assert form._backgrounds == []
+
+
+def test_first_size(form):
+    """The first time it takes 90% of the screen, in the middle. After that it has the size it was left with"""
+    form.show()
+    form.on_mode_toggle()
+    available = form.screen().availableGeometry()
+    assert form.size().width() == pytest.approx(available.width() * .9, abs=2)
+    assert form.size().height() == pytest.approx(available.height() * .9, abs=2)
+    center = form.frameGeometry().center()
+    assert abs(center.x() - available.center().x()) < 5 and abs(center.y() - available.center().y()) < 40
+    form.resize(1000, 700)
+    form.on_mode_toggle()
+    form.on_mode_toggle()
+    assert form.size() == QtCore.QSize(1000, 700)

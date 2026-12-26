@@ -26,9 +26,10 @@ import logging
 
 from openlp.plugins.songs.lib import VerseType
 
-log = logging.getLogger(__name__)
+from .backgrounds import FORCED_SPLIT, set_slide_backgrounds
+from .lyricsformatting import uppercase_song
 
-FORCED_SPLIT = '[--}{--]'
+log = logging.getLogger(__name__)
 
 
 class PreviewLink:
@@ -57,13 +58,14 @@ class PreviewLink:
         """
         raise NotImplementedError
 
-    def update(self, content, theme_name, slide_index=0):
+    def update(self, content, theme_name, slide_index=0, parts=()):
         """
         Show the text as it is now.
 
         :param content: The content of the interactive editor
         :param theme_name: The name of the item's theme
         :param slide_index: The slide to select
+        :param parts: The parts of the text with their backgrounds, as Part
         """
         if self.finished:
             return
@@ -72,11 +74,12 @@ class PreviewLink:
             # Something else was sent to Preview meanwhile (Save & Preview does that): leave it there from now on
             self.finished = True
             return
-        to_show = (list(content), theme_name)
+        to_show = (list(content), theme_name, list(parts))
         if to_show != self.shown:
             item = copy.copy(self.original)
             item.slides = []
             self._add_slides(item, content)
+            set_slide_backgrounds(item.slides, parts)
             if theme_name:
                 item.theme = theme_name
             item.render_text_items()
@@ -126,13 +129,12 @@ class SongPreviewLink(PreviewLink):
     Shows a song. The content is a list of (verse_def, verse_text) tuples.
     """
     def _add_slides(self, item, content):
-        uppercase = item.settings.value('songs/uppercase songs')
         for verse_def, verse_text in content:
             label = '{tag}{num}'.format(tag=VerseType.translated_tag(verse_def[0]).upper(), num=verse_def[1:])
             for text in verse_text.split(FORCED_SPLIT):
                 text = text.strip()
                 if text:
-                    item.add_from_text('{uc}' + text + '{/uc}' if uppercase else text, label)
+                    item.add_from_text(uppercase_song(text), label)
 
 
 class CustomPreviewLink(PreviewLink):

@@ -31,29 +31,17 @@ from openlp.core.lib.ui import critical_error_message_box
 from openlp.core.ui.icons import UiIcons
 from openlp.core.widgets.toolbar import OpenLPToolbar
 
+from .backgrounds import BackgroundStore, Part, match_entries, to_entries
 from .icons import editor_icon
 from .slideeditor import TEXT_SIZES
+from .switchstyle import switch_style
 
 log = logging.getLogger(__name__)
 
-# The window's size the first time interactive mode is used (later, the last size used is restored)
-INTERACTIVE_EDITOR_WIDTH = 1100
-INTERACTIVE_EDITOR_HEIGHT = 760
+# The window's size the first time interactive mode is used, as a share of the screen's width and height. Later, the
+# last size used is restored
+SCREEN_SHARE = 0.9
 CLASSIC, INTERACTIVE = 0, 1
-MODE_SWITCH_STYLE = 'QToolButton {{ border: 1px solid {border}; padding: 0 10px; }}' \
-    'QToolButton:hover {{ background-color: {hover}; }}' \
-    'QToolButton:checked {{ background-color: palette(highlight); color: palette(highlighted-text); }}'
-
-
-def _blend(palette, amount):
-    """
-    The window colour moved towards the text colour, which shows on both light and dark palettes.
-
-    :param float amount: 0 for the window colour, 1 for the text colour
-    """
-    window, text = palette.color(palette.Window), palette.color(palette.WindowText)
-    return '#' + ''.join('{:02x}'.format(round(w + (t - w) * amount))
-                         for w, t in zip(window.getRgb()[:3], text.getRgb()[:3]))
 
 
 class InteractiveModeMixin:
@@ -71,6 +59,10 @@ class InteractiveModeMixin:
     split_setting = None
     # What the user is told when the interactive editor cannot show what is in the list
     not_editable_message = ''
+    # What the backgrounds are saved as: SONGS or CUSTOM
+    backgrounds_kind = None
+    # The backgrounds of the slides, as the result of to_entries()
+    _backgrounds = ()
     _preview_link = None
     _classic_size = None
 
@@ -112,6 +104,12 @@ class InteractiveModeMixin:
         """
         raise NotImplementedError
 
+    def _list_parts(self):
+        """
+        The parts of the text in the list, as (label, text) pairs.
+        """
+        raise NotImplementedError
+
     def _can_leave_interactive_mode(self):
         """
         Whether all text can be written to the list. When it cannot, this tells the user why.
@@ -134,9 +132,7 @@ class InteractiveModeMixin:
         """
         self.mode_switch = QtWidgets.QWidget(parent)
         self.mode_switch.setObjectName('editor_mode_switch')
-        palette = self.palette()
-        self.mode_switch.setStyleSheet(MODE_SWITCH_STYLE.format(border=_blend(palette, .35),
-                                                                hover=_blend(palette, .12)))
+        self.mode_switch.setStyleSheet(switch_style(self.palette()))
         layout = QtWidgets.QHBoxLayout(self.mode_switch)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -257,7 +253,7 @@ class InteractiveModeMixin:
             if not self._can_leave_interactive_mode():
                 self._update_mode_switch()
                 return
-            self._sync_interactive_to_classic()
+            self._write_to_list()
             self._leave_interactive_mode()
         elif not self._enter_interactive_mode():
             self._update_mode_switch()
@@ -271,11 +267,14 @@ class InteractiveModeMixin:
         Go to the interactive editor, once it has the text.
         """
         self._set_text_size(self.settings.value('interactive_editor/text size'))
+        # (The editor's parts, as it can have more splits than the list)
+        parts = [(part.label, part.text) for part in self.interactive_editor.get_parts()]
+        self.interactive_editor.set_backgrounds(match_entries(parts, self._backgrounds))
         self.interactive_editor.set_theme(theme_name)
         self.mode_stack.setCurrentIndex(INTERACTIVE)
         self._update_mode_switch()
         self._enter_interactive_size()
-        self.interactive_editor.setup_preview()
+        self.interactive_editor.show_editor()
 
     def _leave_interactive_mode(self):
         """
@@ -289,34 +288,39 @@ class InteractiveModeMixin:
 
     def _enter_interactive_size(self):
         """
-        Give interactive editing room: restore the size and text/preview split last used in interactive mode, or
+        Give interactive editing room: restore the size and text/slides split last used in interactive mode, or
         enlarge the dialog the first time, within the screen.
         """
         self._classic_size = self.size()
         geometry = self.settings.value(self.geometry_setting)
         if not geometry or not self.restoreGeometry(geometry):
             available = self.screen().availableGeometry() if self.screen() else QtCore.QRect(0, 0, 1280, 800)
-            # (self.width is an attribute of OpenLP's form, so use size() for the dialog's size)
-            current = self.size()
-            self.resize(min(max(current.width(), INTERACTIVE_EDITOR_WIDTH), available.width()),
-                        min(max(current.height(), INTERACTIVE_EDITOR_HEIGHT), available.height()))
+            self.resize(available.size() * SCREEN_SHARE)
+            self._center_on(available.center())
         splitter_state = self.settings.value(self.split_setting)
         if splitter_state:
             self.interactive_editor.splitter.restoreState(splitter_state)
 
     def _leave_interactive_size(self):
         """
-        Remember the interactive size and text/preview split, and go back to the classic size.
+        Remember the interactive size and text/slides split, and go back to the classic size.
         """
         self.settings.setValue(self.geometry_setting, self.saveGeometry())
         self.settings.setValue(self.split_setting, self.interactive_editor.splitter.saveState())
         if self._classic_size:
+            center = self.frameGeometry().center()
             self.resize(self._classic_size)
+            self._center_on(center)
+
+    def _center_on(self, point):
+        frame = self.frameGeometry()
+        frame.moveCenter(point)
+        self.move(frame.topLeft())
 
     def showEvent(self, event):
         """
-        Reopen in interactive mode if that is what the user last chose. Deferred until the dialog is visible,
-        because the preview display needs a laid-out parent to size itself.
+        Reopen in interactive mode if that is what the user last chose. Deferred until the dialog is visible and has
+        its size, which interactive mode changes.
         """
         super().showEvent(event)
         if not self.has_interactive_mode or event.spontaneous():
@@ -342,6 +346,44 @@ class InteractiveModeMixin:
             link.finish(restore=result != QtWidgets.QDialog.DialogCode.Accepted)
         super().done(result)
 
+    # ---- Backgrounds ---------------------------------------------------------------------------------------------
+
+    def _load_backgrounds(self, item_id, title):
+        """
+        Get the saved backgrounds of what is edited, once it is in the list.
+        """
+        self._backgrounds = []
+        if not self.has_interactive_mode:
+            return
+        try:
+            parts = self._list_parts()
+            backgrounds = BackgroundStore().load(self.backgrounds_kind, item_id, title, parts)
+            self._backgrounds = to_entries([Part(*part, background) for part, background in zip(parts, backgrounds)])
+        except Exception:
+            log.exception('Could not load the backgrounds of the slides')
+
+    def _write_to_list(self):
+        """
+        Write the text in the interactive editor to the list, and keep the backgrounds.
+        """
+        self._backgrounds = to_entries(self.interactive_editor.get_parts())
+        self._sync_interactive_to_classic()
+
+    def _save_backgrounds(self, item_id, title):
+        """
+        Save the backgrounds, once OpenLP saved the text in the list. That text may have been edited in the list too.
+        """
+        if not self.has_interactive_mode:
+            return
+        try:
+            parts = self._list_parts()
+            BackgroundStore().save(self.backgrounds_kind, item_id, title, [
+                Part(*part, background) for part, background in zip(parts, match_entries(parts, self._backgrounds))])
+        except Exception:
+            log.exception('Could not save the backgrounds of the slides')
+            critical_error_message_box(message=translate(
+                'InteractiveEditorPlugin', 'The text was saved, but not the backgrounds of its slides.'))
+
     # ---- Preview -------------------------------------------------------------------------------------------------
 
     def _link_preview(self, link_class, preview):
@@ -360,7 +402,7 @@ class InteractiveModeMixin:
     def _on_interactive_data_changed(self, content, theme_name, slide_index):
         if self._preview_link and self.is_interactive:
             try:
-                self._preview_link.update(content, theme_name, slide_index)
+                self._preview_link.update(content, theme_name, slide_index, self.interactive_editor.get_parts())
             except Exception:
                 log.exception('Could not update the Preview panel')
 

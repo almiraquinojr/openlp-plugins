@@ -20,7 +20,7 @@
 ##########################################################################
 """
 What the interactive editors of songs and custom slides share: a text editor in which splits between slides are drawn
-as rules, next to a live preview and a strip with a thumbnail of each slide.
+as rules, next to a grid with a picture of each slide and the backgrounds to give them.
 
 How the text is divided into slides differs. Subclasses of :class:`SlideTextEdit` and :class:`SlideEditorWidget` say so.
 """
@@ -33,23 +33,29 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from openlp.core.common import CONTROL_CHARS
 from openlp.core.common.i18n import translate
 from openlp.core.common.registry import Registry
-from openlp.core.display.render import remove_tags, render_tags
 from openlp.core.display.screens import ScreenList
 from openlp.core.lib.formattingtags import FormattingTags
+from openlp.core.lib.ui import critical_error_message_box
 from openlp.core.widgets.edits import SpellTextEdit
-from openlp.core.widgets.layouts import AspectRatioLayout
 
+from .backgrounds import BackgroundStore, Part, color_background, list_media, remove_media
 from .lyricsformatting import applied_tags, insert_tagged_text, tags_of, toggle_tag
+from .slidegrid import AFTER, ALL, BEFORE, COLORS, ONLY, SECTION, BackgroundTray, SlideGrid, add_file, \
+    background_name, has_background, media_filter, take_background
 from .slidehighlighter import OPTIONAL_SPLIT, SlideHighlighter
 
 log = logging.getLogger(__name__)
 
 PREVIEW_DEBOUNCE_MS = 300
-# Paging the slides renders every slide, so it waits a little longer after typing stops than the preview does
+# Paging the slides renders every slide, so it waits a little longer after typing stops than the Preview panel does
 OVERFLOW_CHECK_DEBOUNCE_MS = 500
-# The text and the slide share the width 40:60, whatever the window's size
+# The text and the slides share the width 40:60, whatever the window's size
 TEXT_SHARE = 40
-PREVIEW_SHARE = 60
+SLIDES_SHARE = 60
+# Custom property of a line's block format: the background of the slide it is on. It is on all lines of a part of the
+# text, so that both halves have it when the part is split, and the first line decides. As it is part of the document,
+# it moves along with the text, and can be undone.
+BACKGROUND_PROPERTY = QtGui.QTextFormat.Property.UserProperty + 2
 # The size of the text in the editor, in percent of the rest of the form's
 TEXT_SIZES = (100, 125, 150, 175, 200, 250, 300)
 DEFAULT_TEXT_SIZE = 150
@@ -61,9 +67,9 @@ OPTIONAL = 'optional'
 # that starts after it (optional splits only split when the text does not fit, so they get none)
 SlideSplit = namedtuple('SlideSplit', ['kind', 'number'])
 # A slide as shown on screen: the label of the part of the text it is from (a verse_def such as 'c1', or a number), the
-# editor block numbers of its lines, its text with formatting tags ('\n' between lines), and whether that part had to be
-# split because it did not fit
-EditorSlide = namedtuple('EditorSlide', ['label', 'blocks', 'text', 'overflows'])
+# editor block numbers of its lines, its text with formatting tags ('\n' between lines), whether that part had to be
+# split because it did not fit; and the block number of the first line of its part, which has the background
+EditorSlide = namedtuple('EditorSlide', ['label', 'blocks', 'text', 'overflows', 'part'], defaults=[None])
 
 
 def _page_lines(lines, pages):
@@ -128,204 +134,8 @@ def page_part(label, part, paginate):
         pieces = re.split(r'\n{marker}\n'.format(marker=re.escape(OPTIONAL_SPLIT)), part_text)
         overflows = len(pages) > len(pieces) or (len(pieces) > 1 and any(len(paginate(p)) > 1 for p in pieces))
     return [EditorSlide(label, sorted(number for number, _line in shown + left_out),
-                        '\n'.join(line for _number, line in shown), overflows) for shown, left_out in paged]
-
-
-THUMBNAIL_WIDTH = 128
-WARNING_COLOR = '#F44336'
-
-
-def _theme_value(theme, name, default=None):
-    value = getattr(theme, name, default) if theme is not None else default
-    return default if value is None else value
-
-
-def render_thumbnail(slide, theme, size, screen_height):
-    """
-    Draw a small picture of a slide: the theme's background (colour, gradient or image) with the slide's lines in the
-    theme's main font, colour and alignment, scaled down from the screen. A slide that is too long gets a red border.
-
-    :param slide: An EditorSlide
-    :param theme: The theme data, or None for white text on black
-    :param size: The QSize of the thumbnail
-    :param screen_height: The height of the display screen, to scale the font
-    :return: A QPixmap
-    """
-    pixmap = QtGui.QPixmap(size)
-    pixmap.fill(QtGui.QColor('#000000'))
-    painter = QtGui.QPainter(pixmap)
-    try:
-        _paint_thumbnail(painter, slide, theme, size, screen_height)
-    except Exception:
-        log.exception('Could not draw the thumbnail of a slide')
-    finally:
-        # Qt aborts the program when a pixmap is deleted while it is still being painted on
-        painter.end()
-    return pixmap
-
-
-def _paint_thumbnail(painter, slide, theme, size, screen_height):
-    painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-    painter.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
-    rect = QtCore.QRect(QtCore.QPoint(0, 0), size)
-    background_type = str(_theme_value(theme, 'background_type', 'solid')).lower()
-    if background_type == 'solid':
-        painter.fillRect(rect, QtGui.QColor(_theme_value(theme, 'background_color', '#000000')))
-    elif background_type == 'gradient':
-        start = QtGui.QColor(_theme_value(theme, 'background_start_color', '#000000'))
-        end = QtGui.QColor(_theme_value(theme, 'background_end_color', '#000000'))
-        direction = str(_theme_value(theme, 'background_direction', 'vertical')).lower()
-        if direction == 'circular':
-            gradient = QtGui.QRadialGradient(QtCore.QPointF(rect.center()), max(size.width(), size.height()) / 2)
-        elif direction == 'horizontal':
-            gradient = QtGui.QLinearGradient(0, 0, size.width(), 0)
-        elif direction == 'lefttop':
-            gradient = QtGui.QLinearGradient(0, 0, size.width(), size.height())
-        elif direction == 'leftbottom':
-            gradient = QtGui.QLinearGradient(0, size.height(), size.width(), 0)
-        else:
-            gradient = QtGui.QLinearGradient(0, 0, 0, size.height())
-        gradient.setColorAt(0, start)
-        gradient.setColorAt(1, end)
-        painter.fillRect(rect, QtGui.QBrush(gradient))
-    elif background_type == 'image' and _theme_value(theme, 'background_filename'):
-        painter.fillRect(rect, QtGui.QColor(_theme_value(theme, 'background_border_color', '#000000')))
-        image = QtGui.QPixmap(str(_theme_value(theme, 'background_filename')))
-        if not image.isNull():
-            scaled = image.scaled(size, QtCore.Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                                  QtCore.Qt.TransformationMode.SmoothTransformation)
-            painter.drawPixmap(QtCore.QPoint((size.width() - scaled.width()) // 2,
-                                             (size.height() - scaled.height()) // 2), scaled)
-    scale = size.height() / max(1, screen_height)
-    font = QtGui.QFont(str(_theme_value(theme, 'font_main_name', 'Arial')))
-    font.setPixelSize(max(3, round(int(_theme_value(theme, 'font_main_size', 40)) * scale)))
-    font.setBold(bool(_theme_value(theme, 'font_main_bold', False)))
-    font.setItalic(bool(_theme_value(theme, 'font_main_italics', False)))
-    painter.setFont(font)
-    painter.setPen(QtGui.QColor(_theme_value(theme, 'font_main_color', '#FFFFFF')))
-    if _theme_value(theme, 'font_main_override', False):
-        text_rect = QtCore.QRectF(int(_theme_value(theme, 'font_main_x', 0)) * scale,
-                                  int(_theme_value(theme, 'font_main_y', 0)) * scale,
-                                  int(_theme_value(theme, 'font_main_width', 0)) * scale,
-                                  int(_theme_value(theme, 'font_main_height', 0)) * scale)
-    else:
-        margin = size.width() * 0.04
-        text_rect = QtCore.QRectF(margin, margin, size.width() - 2 * margin, size.height() - 2 * margin)
-    horizontal = {0: QtCore.Qt.AlignmentFlag.AlignLeft, 1: QtCore.Qt.AlignmentFlag.AlignRight,
-                  3: QtCore.Qt.AlignmentFlag.AlignJustify}.get(int(_theme_value(theme, 'display_horizontal_align', 2)),
-                                                               QtCore.Qt.AlignmentFlag.AlignHCenter)
-    vertical = {0: QtCore.Qt.AlignmentFlag.AlignTop, 2: QtCore.Qt.AlignmentFlag.AlignBottom}.get(
-        int(_theme_value(theme, 'display_vertical_align', 1)), QtCore.Qt.AlignmentFlag.AlignVCenter)
-    painter.drawText(text_rect, int(horizontal | vertical | QtCore.Qt.TextFlag.TextWordWrap),
-                     remove_tags(slide.text, can_remove_chords=True))
-    if slide.overflows:
-        painter.setPen(QtGui.QPen(QtGui.QColor(WARNING_COLOR), 3))
-        painter.drawRect(QtCore.QRectF(1.5, 1.5, size.width() - 3, size.height() - 3))
-
-
-def _slide_numbers_text(numbers):
-    """
-    A short list of slide numbers: consecutive numbers become a range, e.g. '6', '6 and 7', '1–4' or '1–4 and 9'.
-    """
-    ranges = []
-    for number in numbers:
-        if ranges and number == ranges[-1][1] + 1:
-            ranges[-1][1] = number
-        else:
-            ranges.append([number, number])
-    numbers = [str(first) if first == last else
-               ('{first} and {last}' if last == first + 1 else '{first}–{last}').format(first=first, last=last)
-               for first, last in ranges]
-    if len(numbers) == 1:
-        return numbers[0]
-    template = translate('InteractiveEditorPlugin', '{first} and {last}')
-    return template.format(first=', '.join(numbers[:-1]), last=numbers[-1])
-
-
-class SlideStrip(QtWidgets.QWidget):
-    """
-    A strip of slide thumbnails under the preview, with a "Slide 3 of 9" counter and a warning naming the slides that
-    are too long for the screen. Clicking a thumbnail emits ``slideClicked``.
-    """
-    slideClicked = QtCore.pyqtSignal(int)
-
-    def __init__(self, parent=None, ratio=16 / 9):
-        super().__init__(parent)
-        self.ratio = ratio
-        layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(0, 4, 0, 0)
-        layout.setSpacing(4)
-        status = QtWidgets.QHBoxLayout()
-        self.counter_label = QtWidgets.QLabel(self)
-        self.counter_label.setObjectName('slide_counter_label')
-        self.overflow_label = QtWidgets.QLabel(self)
-        self.overflow_label.setObjectName('slide_overflow_label')
-        self.overflow_label.setStyleSheet('color: {color};'.format(color=WARNING_COLOR))
-        status.addWidget(self.counter_label)
-        status.addStretch()
-        status.addWidget(self.overflow_label)
-        layout.addLayout(status)
-        self.list = QtWidgets.QListWidget(self)
-        self.list.setObjectName('slide_strip_list')
-        self.list.setViewMode(QtWidgets.QListView.ViewMode.IconMode)
-        self.list.setFlow(QtWidgets.QListView.Flow.LeftToRight)
-        self.list.setWrapping(False)
-        self.list.setMovement(QtWidgets.QListView.Movement.Static)
-        self.list.setResizeMode(QtWidgets.QListView.ResizeMode.Adjust)
-        self.list.setSpacing(4)
-        self.list.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.list.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.list.setIconSize(self.thumbnail_size())
-        self.list.setFixedHeight(self.thumbnail_size().height() + self.list.horizontalScrollBar().sizeHint().height()
-                                 + 16)
-        self.list.itemClicked.connect(lambda item: self.slideClicked.emit(self.list.row(item)))
-        layout.addWidget(self.list)
-        self._slide_count = 0
-
-    def thumbnail_size(self):
-        return QtCore.QSize(THUMBNAIL_WIDTH, round(THUMBNAIL_WIDTH / self.ratio))
-
-    def set_slides(self, slides, theme, screen_height):
-        """
-        Show a thumbnail for each slide and the warning for slides that are too long.
-        """
-        current = self.list.currentRow()
-        self.list.blockSignals(True)
-        self.list.clear()
-        size = self.thumbnail_size()
-        for number, slide in enumerate(slides, 1):
-            item = QtWidgets.QListWidgetItem(QtGui.QIcon(render_thumbnail(slide, theme, size, screen_height)), '')
-            item.setToolTip('{tag}: {text}'.format(tag=slide.label.upper(),
-                                                   text=remove_tags(slide.text, can_remove_chords=True)))
-            self.list.addItem(item)
-        self._slide_count = len(slides)
-        overflowing = [number for number, slide in enumerate(slides, 1) if slide.overflows]
-        if not overflowing:
-            self.overflow_label.setText('')
-        elif len(overflowing) == 1:
-            self.overflow_label.setText(translate('InteractiveEditorPlugin', 'Slide {numbers} overflows').format(
-                numbers=_slide_numbers_text(overflowing)))
-        else:
-            self.overflow_label.setText(translate('InteractiveEditorPlugin', 'Slides {numbers} overflow').format(
-                numbers=_slide_numbers_text(overflowing)))
-        self.overflow_label.setToolTip(
-            translate('InteractiveEditorPlugin', 'Too long for one slide, will be split automatically'))
-        self.list.blockSignals(False)
-        self.select_slide(current if 0 <= current < len(slides) else 0)
-
-    def select_slide(self, row):
-        """
-        Highlight a slide and update the counter, without emitting ``slideClicked``.
-        """
-        if row is None or not 0 <= row < self._slide_count:
-            self.counter_label.setText('')
-            return
-        self.list.blockSignals(True)
-        self.list.setCurrentRow(row)
-        self.list.scrollToItem(self.list.item(row))
-        self.list.blockSignals(False)
-        self.counter_label.setText(translate('InteractiveEditorPlugin', 'Slide {number} of {count}').format(
-            number=row + 1, count=self._slide_count))
+                        '\n'.join(line for _number, line in shown), overflows, lines[0][0])
+            for shown, left_out in paged]
 
 
 class SlideTextEdit(SpellTextEdit):
@@ -342,6 +152,8 @@ class SlideTextEdit(SpellTextEdit):
         # Whether a line splits a slide depends on the lines around it, so redraw the rules on every change
         self.textChanged.connect(self.viewport().update)
         self._form_point_size = self.font().pointSizeF()
+        # The lines a background that is dragged would be dropped on
+        self._drop_blocks = ()
         self._setup_margin()
         self.set_text_size(DEFAULT_TEXT_SIZE)
 
@@ -387,6 +199,7 @@ class SlideTextEdit(SpellTextEdit):
         forced split, dotted and labelled "optional split" for an optional one.
         """
         super().paintEvent(event)
+        self._paint_drop_target()
         splits = self.find_splits()
         if not splits:
             return
@@ -419,6 +232,58 @@ class SlideTextEdit(SpellTextEdit):
                 painter.drawText(right - label_width, middle + metrics.ascent() // 2 - 1, label)
             block = block.next()
         painter.end()
+
+    def _paint_drop_target(self):
+        if not self._drop_blocks:
+            return
+        painter = QtGui.QPainter(self.viewport())
+        color = self.palette().color(QtGui.QPalette.ColorRole.Highlight)
+        color.setAlpha(90)
+        for block, top, bottom in self._visible_blocks():
+            if block.blockNumber() in self._drop_blocks:
+                painter.fillRect(QtCore.QRectF(0, top, self.viewport().width(), bottom - top), color)
+        painter.end()
+
+    def _set_drop_blocks(self, blocks):
+        if blocks != self._drop_blocks:
+            self._drop_blocks = blocks
+            self.viewport().update()
+
+    def dragEnterEvent(self, event):
+        if has_background(event.mimeData()):
+            event.setDropAction(QtCore.Qt.DropAction.CopyAction)
+            event.accept()
+        else:
+            super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event):
+        if not has_background(event.mimeData()):
+            super().dragMoveEvent(event)
+            return
+        blocks = self._editor.lines_for_background(self.cursorForPosition(event.pos()).blockNumber())
+        self._set_drop_blocks(blocks)
+        if blocks:
+            event.setDropAction(QtCore.Qt.DropAction.CopyAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event):
+        self._set_drop_blocks(())
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event):
+        if not has_background(event.mimeData()):
+            super().dropEvent(event)
+            return
+        self._set_drop_blocks(())
+        background = take_background(event.mimeData())
+        if background:
+            event.setDropAction(QtCore.Qt.DropAction.CopyAction)
+            event.accept()
+            self._editor.drop_on_line(self.cursorForPosition(event.pos()).blockNumber(), background)
+        else:
+            event.ignore()
 
     def html_tag(self, tag):
         """
@@ -491,10 +356,13 @@ class SlideTextEdit(SpellTextEdit):
 
 class SlideEditorWidget(QtWidgets.QWidget):
     """
-    A split-screen widget with a text editor on the left, and a live slide preview (DisplayWindow) on the right.
+    A split-screen widget with a text editor on the left, and on the right the slides it makes in a grid, with the
+    backgrounds to give them under it.
     """
     text_edit_class = SlideTextEdit
     highlighter_class = SlideHighlighter
+    # Whether the slides are in sections, such as the verses of a song
+    has_sections = False
     # The content (see get_content), the name of the theme and the index of the slide the cursor is in
     interactiveDataChanged = QtCore.pyqtSignal(list, str, int)
     # The labels (e.g. 'C1') of the parts of the text that have a slide too long for the screen; empty when all fit
@@ -517,6 +385,12 @@ class SlideEditorWidget(QtWidgets.QWidget):
         :return: A list of EditorSlide, in order
         """
         raise NotImplementedError
+
+    def as_shown(self, text):
+        """
+        The text of a slide as OpenLP puts it on the screen, when that is not as it was typed.
+        """
+        return text
 
     def slide_at(self, block_number):
         """
@@ -547,10 +421,7 @@ class SlideEditorWidget(QtWidgets.QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._preview_debounce_timer = None
         self._current_theme_data = None
-        self._preview_display = None
-        self._is_preview_ready = False
         self._is_rendering = False
         self._update_pending = False
         self._is_paging = False
@@ -566,14 +437,14 @@ class SlideEditorWidget(QtWidgets.QWidget):
 
     def _setup_ui(self):
         """
-        Set up the splitter layout with text editor and preview panel.
+        Set up the splitter layout with the text editor and the slides.
         """
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         # Splitter
         self.splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal, self)
         # Left: text editor, under the form's editing tools (see set_toolbar)
-        # Both are in one frame, like the preview's, so that the two panels line up
+        # Both are in one frame, like the grid's, so that the two panels line up
         self.text_container = QtWidgets.QFrame(self)
         self.text_container.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
         self.text_container.setFrameShadow(QtWidgets.QFrame.Shadow.Sunken)
@@ -587,35 +458,36 @@ class SlideEditorWidget(QtWidgets.QWidget):
         self._setup_highlighter()
         self.text_layout.addWidget(self.text_edit)
         self.splitter.addWidget(self.text_container)
-        # Right: preview panel
-        self.preview_container = QtWidgets.QWidget(self)
-        self.preview_layout = QtWidgets.QVBoxLayout(self.preview_container)
-        self.preview_layout.setContentsMargins(0, 0, 0, 0)
-
-        # Aspect Ratio Frame (matches SlideController)
-        self.preview_frame = QtWidgets.QFrame(self.preview_container)
-        self.preview_frame.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
-        self.preview_frame.setFrameShadow(QtWidgets.QFrame.Shadow.Sunken)
-        self.preview_frame.setObjectName('preview_frame')
-        self.aspect_ratio_layout = AspectRatioLayout(self.preview_frame, self.ratio)
-        self.aspect_ratio_layout.setContentsMargins(0, 0, 0, 0)
-        self.aspect_ratio_layout.resize.connect(self._on_preview_resize)
-
-        self.preview_label = QtWidgets.QLabel('Preview will appear here')
-        self.preview_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        self.aspect_ratio_layout.addWidget(self.preview_label)
-
-        # The preview takes all the height it can get, with the strip of all slides at the bottom
-        self.preview_layout.addWidget(self.preview_frame, 1)
-        self.slide_list = SlideStrip(self.preview_container, self.ratio)
-        self.slide_list.slideClicked.connect(self._on_slide_clicked)
-        self.preview_layout.addWidget(self.slide_list)
-        self.splitter.addWidget(self.preview_container)
+        # Right: the slides, which take all the height they can get, and the backgrounds
+        self.slides_container = QtWidgets.QWidget(self)
+        slides_layout = QtWidgets.QVBoxLayout(self.slides_container)
+        slides_layout.setContentsMargins(0, 0, 0, 0)
+        self.slide_list = SlideGrid(self.slides_container, self.ratio)
+        self.slide_list.list.slideClicked.connect(self._on_slide_clicked)
+        self.slide_list.list.backgroundDropped.connect(self._on_background_dropped)
+        self.slide_list.list.menuRequested.connect(self._on_menu_requested)
+        self.slide_list.list.removeClicked.connect(lambda row: self.set_slide_background(row, ONLY, None))
+        self.slide_list.viewChosen.connect(
+            lambda view: Registry().get('settings').setValue('interactive_editor/slide view', view))
+        slides_layout.addWidget(self.slide_list, 1)
+        self.background_tray = BackgroundTray(self.slides_container)
+        self.background_tray.add_button.clicked.connect(self._on_add_clicked)
+        self.background_tray.media_list.filesDropped.connect(self.add_files)
+        for tray_list in self.background_tray.lists():
+            tray_list.itemDoubleClicked.connect(self._on_tray_double_clicked)
+            tray_list.customContextMenuRequested.connect(
+                lambda position, tray_list=tray_list: self._on_tray_menu(tray_list, position))
+        slides_layout.addWidget(self.background_tray)
+        self.splitter.addWidget(self.slides_container)
         self.splitter.setStretchFactor(0, TEXT_SHARE)
-        self.splitter.setStretchFactor(1, PREVIEW_SHARE)
-        self.splitter.setSizes([TEXT_SHARE * 10, PREVIEW_SHARE * 10])
+        self.splitter.setStretchFactor(1, SLIDES_SHARE)
+        self.splitter.setSizes([TEXT_SHARE * 10, SLIDES_SHARE * 10])
         layout.addWidget(self.splitter)
-        # Connect cursor change for preview updates
+        # The slides follow the cursor at once. The Preview panel does a little later, as it may have to render them
+        self._preview_debounce_timer = QtCore.QTimer(self)
+        self._preview_debounce_timer.setSingleShot(True)
+        self._preview_debounce_timer.setInterval(PREVIEW_DEBOUNCE_MS)
+        self._preview_debounce_timer.timeout.connect(self._update_preview)
         self.text_edit.cursorPositionChanged.connect(self._on_cursor_changed)
         # Rebuild the slides (paging, slide list, overflow) once typing pauses
         self._slides = []
@@ -645,7 +517,7 @@ class SlideEditorWidget(QtWidgets.QWidget):
 
         :param insert: Called with a cursor in the empty editor to insert the text at
         """
-        # The form is reused, so forget the last slides: the preview may be ready before the new ones are paged
+        # The form is reused, so forget the last slides: they would show until the new ones are paged
         self._slides = []
         self.slide_list.set_slides([], self._current_theme_data, self.screen_height)
         self.text_edit.setPlainText('')
@@ -700,102 +572,9 @@ class SlideEditorWidget(QtWidgets.QWidget):
             highlighter.spelling_dictionary = self.text_edit.dictionary
         self.text_edit.highlighter = highlighter
 
-    def setup_preview(self):
-        """
-        Set up the DisplayWindow for live preview. Call this after the widget is shown
-        and the display system is available.
-        """
-        if self._preview_display:
-            return
-        try:
-            from openlp.core.display.window import DisplayWindow
-            # Clean up existing items in layout
-            if self.aspect_ratio_layout.count() > 0:
-                self.aspect_ratio_layout.takeAt(0)
-            self.preview_label.hide()
-
-            # Initialize DisplayWindow.
-            self._preview_display = DisplayWindow(parent=self.preview_frame,
-                                                  can_show_startup_screen=False)
-            # Force it to act like a real display for the preview to avoid checkerboard
-            self._preview_display.is_display = True
-            self._preview_display.setWindowFlags(QtCore.Qt.WindowType.Widget)
-            self._preview_display.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground, False)
-            self._preview_display.setAutoFillBackground(False)
-            self._preview_display.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose, False)
-
-            self.aspect_ratio_layout.addWidget(self._preview_display)
-            self._preview_display.display_watcher.initialised.connect(self._on_preview_initialised)
-            # Need to manually call show since it's a child widget now
-            self._preview_display.show()
-        except Exception:
-            log.exception('Could not set up preview display')
-
-    def _on_preview_initialised(self, is_initialised):
-        """
-        Called when the preview DisplayWindow finishes loading.
-        """
-        if is_initialised:
-            # This is called from the page's JavaScript, which cannot answer until we return. Showing the slides waits
-            # for answers from it, so doing that right here would freeze OpenLP until those waits time out.
-            QtCore.QTimer.singleShot(0, self._show_first_preview)
-        else:
-            self._is_preview_ready = False
-
-    def _show_first_preview(self):
-        if not self._preview_display:
-            # The editor was closed meanwhile
-            return
-        self._is_preview_ready = True
-        self._recalculate_scale()
-        if self._current_theme_data:
-            self._preview_display.set_theme(self._current_theme_data, is_sync=False)
-        self._load_preview_slides()
-        self._update_preview()
-
-    def _on_preview_resize(self, size):
-        """
-        Handle resize events from the aspect ratio layout.
-        """
-        self._recalculate_scale(size)
-
-    def _recalculate_scale(self, size=None):
-        """
-        Calculate and set the scale for the preview display based on widget size.
-        """
-        if not self._preview_display:
-            return
-        try:
-            screen = ScreenList().current
-            display_width = screen.display_geometry.width()
-            if display_width > 0:
-                if size:
-                    preview_width = size.width()
-                else:
-                    preview_width = self._preview_display.width()
-                if preview_width > 1:
-                    ratio = preview_width / display_width
-                    self._preview_display.set_scale(ratio)
-        except Exception:
-            log.exception('Could not recalculate scale')
-
-    def closeEvent(self, event):
-        """
-        Ensure the DisplayWindow is properly cleaned up when the widget closes.
-        """
-        self.cleanup()
-        super().closeEvent(event)
-
-    def resizeEvent(self, event):
-        """
-        Recalculate the preview scale when the widget is resized.
-        """
-        super().resizeEvent(event)
-        self._recalculate_scale()
-
     def set_theme(self, theme_name):
         """
-        Set the theme for the preview display.
+        Set the theme of the slides.
 
         :param theme_name: The name of the theme to use
         """
@@ -809,17 +588,15 @@ class SlideEditorWidget(QtWidgets.QWidget):
             self._current_theme_data = theme_data
             # Slide size depends on the theme's font and margins
             self._overflow_timer.start()
-            if self._preview_display and self._is_preview_ready:
-                self._preview_display.set_theme(theme_data, is_sync=False)
-                self._update_preview()
+            self._show_slides()
+            self._update_preview()
         except Exception:
             log.exception('Could not set theme: {name}'.format(name=theme_name))
 
     def refresh_slides(self):
         """
         Rebuild the slides from the text: paged the way the Renderer pages them on screen (when it is available),
-        shown in the slide list and the preview, and ``overflowChanged`` tells which parts are too
-        long for the screen.
+        shown in the slide list, and ``overflowChanged`` tells which parts are too long for the screen.
         """
         if self._is_paging or self._is_rendering:
             # Both use OpenLP's one Renderer and run the event loop while they wait for it, so typing on can bring us
@@ -839,7 +616,7 @@ class SlideEditorWidget(QtWidgets.QWidget):
         if renderer and self._current_theme_data:
             try:
                 renderer.set_theme(self._current_theme_data)
-                paginate = lambda text: renderer.format_slide(text, None)  # noqa: E731
+                paginate = lambda text: renderer.format_slide(self.as_shown(text), None)  # noqa: E731
             except Exception:
                 log.exception('Could not prepare the Renderer for paging the slides')
         try:
@@ -848,8 +625,7 @@ class SlideEditorWidget(QtWidgets.QWidget):
             log.exception('Could not page the slides; showing each part as one slide')
             paginate = None
             self._slides = self.build_slides()
-        self.slide_list.set_slides(self._slides, self._current_theme_data, self.screen_height)
-        self._load_preview_slides()
+        self._show_slides()
         if paginate:
             overflowing = []
             for slide in self._slides:
@@ -859,18 +635,21 @@ class SlideEditorWidget(QtWidgets.QWidget):
             self.overflowChanged.emit(overflowing)
         self.slidesChanged.emit()
 
-    def _load_preview_slides(self):
+    def _show_slides(self):
         """
-        Load all slides into the preview display, or one blank slide with the theme when there is no text.
+        Show the slides in the grid as they are, with their backgrounds.
         """
-        if not self._preview_display or not self._is_preview_ready:
-            return
-        # The display renders HTML, so convert formatting tags and line breaks the way the Renderer does for live
-        # slides; a bare '\n' would otherwise collapse into a space
-        # The display looks up a slide by its name before its position, so a name must not be another one's position
-        self._preview_display.load_verses(
-            [{'verse': str(index), 'text': render_tags(slide.text).replace('\n', '<br>'), 'footer': ''}
-             for index, slide in enumerate(self._slides)] or [{'verse': '', 'text': '', 'footer': ''}], is_sync=False)
+        self.slide_list.set_slides([slide._replace(text=self.as_shown(slide.text)) for slide in self._slides],
+                                   self._current_theme_data, self.screen_height,
+                                   [self._background_at(slide.part) for slide in self._slides])
+
+    def show_editor(self):
+        """
+        Called when the editor is shown with other text: page its slides at once, and show the backgrounds there are.
+        """
+        self.show_tray()
+        self.slide_list.set_view(Registry().get('settings').value('interactive_editor/slide view'))
+        QtCore.QTimer.singleShot(0, self.refresh_slides)
 
     def current_slide_index(self):
         """
@@ -880,21 +659,18 @@ class SlideEditorWidget(QtWidgets.QWidget):
 
     def _on_cursor_changed(self):
         """
-        Called when the cursor position changes. Debounces the preview update.
+        Called when the cursor position changes: go to its slide.
         """
-        if self._preview_debounce_timer is not None:
-            self._preview_debounce_timer.stop()
-        self._preview_debounce_timer = QtCore.QTimer()
-        self._preview_debounce_timer.setSingleShot(True)
-        self._preview_debounce_timer.timeout.connect(self._update_preview)
-        self._preview_debounce_timer.start(PREVIEW_DEBOUNCE_MS)
+        if not self._is_paging:
+            self.slide_list.select_slide(self.current_slide_index())
+        self._preview_debounce_timer.start()
 
     def _update_preview(self):
         """
-        Show the slide under the cursor in the preview and the slide list, and tell a linked controller.
+        Show the slide under the cursor in the slide list, and tell a linked controller.
         """
         if self._is_paging:
-            # The preview is updated once the slides are paged
+            # This is done once the slides are paged
             return
         if self._is_rendering:
             # Rendering runs the event loop: catch up with what was typed meanwhile once it is done
@@ -905,8 +681,6 @@ class SlideEditorWidget(QtWidgets.QWidget):
         try:
             index = self.current_slide_index()
             self.slide_list.select_slide(index)
-            if index is not None and self._preview_display and self._is_preview_ready:
-                self._preview_display.go_to_slide(index)
             # Emit signal for external controllers with the overall slide index
             theme_name = self._current_theme_data.theme_name if self._current_theme_data else ''
             self.interactiveDataChanged.emit(self.get_content(), theme_name, index or 0)
@@ -927,15 +701,278 @@ class SlideEditorWidget(QtWidgets.QWidget):
 
     def cleanup(self):
         """
-        Clean up the preview display when the widget is being destroyed.
+        Stop what is still to be done, when the editor is left.
         """
         self._overflow_timer.stop()
+        self._preview_debounce_timer.stop()
         self._update_pending = False
-        if self._preview_debounce_timer is not None:
-            self._preview_debounce_timer.stop()
-        if self._preview_display:
-            self._preview_display.deregister_display()
-            self._preview_display.close()
-            self._preview_display.deleteLater()
-            self._preview_display = None
-            self._is_preview_ready = False
+
+    # ---- Backgrounds ---------------------------------------------------------------------------------------------
+
+    def _part_slides(self):
+        """
+        The parts of the text as they are now, each as one EditorSlide.
+        """
+        return self.build_slides()
+
+    def _background_at(self, block_number):
+        return self.text_edit.document().findBlockByNumber(block_number).blockFormat().property(BACKGROUND_PROPERTY) \
+            or None
+
+    def _set_background_of(self, parts, backgrounds):
+        """
+        Put backgrounds on the lines of parts, as one step for undo.
+        """
+        cursor = QtGui.QTextCursor(self.text_edit.document())
+        cursor.beginEditBlock()
+        for part, background in zip(parts, backgrounds):
+            for number in part.blocks:
+                block = self.text_edit.document().findBlockByNumber(number)
+                block_format = QtGui.QTextBlockFormat(block.blockFormat())
+                if background:
+                    block_format.setProperty(BACKGROUND_PROPERTY, background)
+                else:
+                    block_format.clearProperty(BACKGROUND_PROPERTY)
+                cursor.setPosition(block.position())
+                cursor.setBlockFormat(block_format)
+        cursor.endEditBlock()
+
+    def get_parts(self):
+        """
+        The parts of the text with their backgrounds, as a list of Part.
+        """
+        return [Part(part.label if self.has_sections else '', part.text, self._background_at(part.part))
+                for part in self._part_slides()]
+
+    def set_backgrounds(self, backgrounds):
+        """
+        Show saved backgrounds, after the text was loaded. This is not an edit, so it cannot be undone.
+
+        :param backgrounds: The background of each part, or None
+        """
+        if any(backgrounds):
+            self._set_background_of(self._part_slides(), backgrounds)
+        self.text_edit.document().clearUndoRedoStacks()
+
+    def _parts_in(self, parts, index, scope):
+        """
+        The parts that get a background.
+
+        :param parts: All parts
+        :param index: The one it was chosen for
+        :param scope: ONLY, BEFORE, AFTER, SECTION or ALL
+        """
+        return [part for number, part in enumerate(parts) if scope == ALL or number == index or
+                scope == BEFORE and number < index or scope == AFTER and number > index or
+                scope == SECTION and part.label == parts[index].label]
+
+    def _apply_background(self, parts, background):
+        self._set_background_of(parts, [background] * len(parts))
+        # At once: paging the slides again would take a moment, and their text is the same
+        self._show_slides()
+        self._update_preview()
+
+    def set_slide_background(self, row, scope, background):
+        """
+        Give a slide in the grid, and others with it, a background.
+
+        :param row: The slide
+        :param scope: ONLY, BEFORE, AFTER, SECTION or ALL
+        :param background: The background, or None for the theme's
+        """
+        if not 0 <= row < len(self._slides):
+            return
+        parts = self._part_slides()
+        # When the text was changed a moment ago the grid may be behind, so look for the nearest
+        index = min(range(len(parts)), key=lambda number: abs(parts[number].part - self._slides[row].part),
+                    default=None)
+        if index is not None:
+            self._apply_background(self._parts_in(parts, index, scope), background)
+
+    def _parts_at_line(self, block_number):
+        """
+        The parts that get a background dropped on a line: the one it is in.
+        """
+        return [part for part in self._part_slides() if block_number in part.blocks]
+
+    def lines_for_background(self, block_number):
+        """
+        The numbers of the lines on the slides that get a background dropped on a line.
+        """
+        return tuple(number for part in self._parts_at_line(block_number) for number in part.blocks)
+
+    def drop_on_line(self, block_number, background):
+        parts = self._parts_at_line(block_number)
+        if parts:
+            self._apply_background(parts, background)
+            self.show_tray()
+
+    def _on_background_dropped(self, row, scope, background):
+        self.set_slide_background(row, scope, background)
+        # It may have been a file from another program
+        self.show_tray()
+
+    def _section_name(self, label):
+        """
+        The name of a section, for the menu.
+        """
+        return label
+
+    def create_background_menu(self, row):
+        """
+        The menu of a slide in the grid.
+        """
+        menu = QtWidgets.QMenu(self)
+        slide = self._slides[row]
+        selected = self.background_tray.selected()
+        if selected:
+            scopes = [(ONLY, translate('InteractiveEditorPlugin', 'This slide only')),
+                      (AFTER, translate('InteractiveEditorPlugin', 'This slide and those after')),
+                      (BEFORE, translate('InteractiveEditorPlugin', 'This slide and those before'))]
+            if self.has_sections:
+                scopes.append((SECTION, translate('InteractiveEditorPlugin', 'All of {section}').format(
+                    section=self._section_name(slide.label))))
+            scopes.append((ALL, translate('InteractiveEditorPlugin', 'All slides')))
+            menu.addSection(translate('InteractiveEditorPlugin', 'Use "{background}" for').format(
+                background=background_name(selected).replace('&', '&&')))
+            for scope, text in scopes:
+                menu.addAction(text, lambda scope=scope: self.set_slide_background(row, scope, selected))
+            menu.addSeparator()
+        menu.addAction(translate('InteractiveEditorPlugin', 'Choose Image or Video...'),
+                       lambda: self._choose_for_slide(row, self.choose_file))
+        menu.addAction(translate('InteractiveEditorPlugin', 'Choose Colour...'),
+                       lambda: self._choose_for_slide(row, self.choose_color))
+        menu.addSeparator()
+        remove = menu.addAction(translate('InteractiveEditorPlugin', "Use the Theme's Background"),
+                                lambda: self.set_slide_background(row, ONLY, None))
+        remove.setEnabled(self._background_at(slide.part) is not None)
+        remove_all = menu.addAction(translate('InteractiveEditorPlugin', "Use the Theme's Background for All Slides"),
+                                    lambda: self.set_slide_background(row, ALL, None))
+        remove_all.setEnabled(any(part.background for part in self.get_parts()))
+        return menu
+
+    def _on_menu_requested(self, row, position):
+        self._on_slide_clicked(row)
+        menu = self.create_background_menu(row)
+        menu.exec(position)
+        menu.deleteLater()
+
+    def _choose_for_slide(self, row, choose):
+        background = choose()
+        if background:
+            self.set_slide_background(row, ONLY, background)
+
+    # ---- The tray ------------------------------------------------------------------------------------------------
+
+    def show_tray(self):
+        """
+        Show the images, videos and colours there are now.
+        """
+        self.background_tray.show_backgrounds(list_media(), [
+            color_background(QtGui.QColor(color)) for color in [*COLORS, *self._own_colors()]])
+
+    @staticmethod
+    def _own_colors():
+        return Registry().get('settings').value('interactive_editor/background colours') or []
+
+    def _set_own_colors(self, colors):
+        Registry().get('settings').setValue('interactive_editor/background colours', colors)
+        self.show_tray()
+
+    def add_files(self, paths):
+        """
+        Add images and videos to the tray.
+
+        :return: The background of the last one, or None
+        """
+        background, failed = None, []
+        for path in paths:
+            added = add_file(path)
+            if added:
+                background = added
+            else:
+                failed.append(str(path))
+        self.show_tray()
+        if background:
+            self.background_tray.select(background)
+        if failed:
+            critical_error_message_box(message=translate(
+                'InteractiveEditorPlugin', 'This file could not be used:\n{path}').format(path='\n'.join(failed)))
+        return background
+
+    def choose_file(self):
+        """
+        Let the user choose images and videos, and add them to the tray.
+
+        :return: The background of the last one, or None
+        """
+        paths, _filter = QtWidgets.QFileDialog.getOpenFileNames(
+            self, translate('InteractiveEditorPlugin', 'Add Images and Videos'), '', media_filter())
+        return self.add_files(paths) if paths else None
+
+    def choose_color(self):
+        """
+        Let the user choose a colour, and add it to the tray.
+
+        :return: The background, or None
+        """
+        color = QtWidgets.QColorDialog.getColor(QtGui.QColor(COLORS[2]), self)
+        if not color.isValid():
+            return None
+        own_colors = self._own_colors()
+        if color.name() not in (*COLORS, *own_colors):
+            self._set_own_colors([*own_colors, color.name()])
+        background = color_background(color)
+        self.background_tray.select(background)
+        return background
+
+    def _on_add_clicked(self):
+        if self.background_tray.pages.currentIndex() == 0:
+            self.choose_file()
+        else:
+            self.choose_color()
+
+    def _on_tray_double_clicked(self, item):
+        if self._slides:
+            self.set_slide_background(0, ALL, item.data(QtCore.Qt.ItemDataRole.UserRole))
+
+    def _on_tray_menu(self, tray_list, position):
+        item = tray_list.itemAt(position)
+        if not item:
+            return
+        background = item.data(QtCore.Qt.ItemDataRole.UserRole)
+        is_own_color = background in [color_background(QtGui.QColor(color)) for color in self._own_colors()]
+        menu = QtWidgets.QMenu(self)
+        menu.addAction(translate('InteractiveEditorPlugin', 'Use for All Slides'),
+                       lambda: self._on_tray_double_clicked(item))
+        if tray_list is self.background_tray.media_list:
+            menu.addAction(translate('InteractiveEditorPlugin', 'Remove...'), lambda: self.delete_file(background))
+        elif is_own_color:
+            menu.addAction(translate('InteractiveEditorPlugin', 'Remove'), lambda: self._set_own_colors(
+                [color for color in self._own_colors() if color_background(QtGui.QColor(color)) != background]))
+        menu.exec(tray_list.viewport().mapToGlobal(position))
+        menu.deleteLater()
+
+    def delete_file(self, background):
+        """
+        Remove an image or video from the tray, once the user agrees: slides that have it get the theme's background.
+        """
+        uses = BackgroundStore().count_uses(background)
+        question = translate('InteractiveEditorPlugin', 'Remove "{name}" from the backgrounds?').format(
+            name=background_name(background))
+        if uses:
+            question += '\n\n' + translate(
+                'InteractiveEditorPlugin', "Songs or custom slides that have it: {count}. They will show their theme's "
+                'background instead.').format(count=uses)
+        buttons = QtWidgets.QMessageBox.StandardButton
+        if QtWidgets.QMessageBox.question(self, translate('InteractiveEditorPlugin', 'Remove Background'), question,
+                                          buttons.Yes | buttons.No, buttons.No) != buttons.Yes:
+            return
+        try:
+            remove_media(background)
+        except OSError:
+            log.exception('Could not remove %s', background)
+            critical_error_message_box(message=translate(
+                'InteractiveEditorPlugin', 'It could not be removed. It may be on the screen now.'))
+        self.show_tray()
+        self.slide_list.forget_thumbnails()

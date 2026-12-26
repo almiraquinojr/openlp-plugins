@@ -31,6 +31,7 @@ import re
 
 from PyQt5 import QtGui
 
+from openlp.core.common.registry import Registry
 from openlp.core.lib.formattingtags import FormattingTags
 
 # Custom QTextFormat property holding the list of formatting tag codes (e.g. ['st', 'r']) applied to the text
@@ -42,6 +43,16 @@ CSS_COLOR = re.compile(r'(?<![\w-])(?:-webkit-text-fill-color|color)\s*:\s*([^;"
 CSS_BACKGROUND = re.compile(r'background(?:-color)?\s*:\s*([^;"\']+)', re.IGNORECASE)
 CSS_FONT_SIZE = re.compile(r'font-size\s*:\s*([\d.]+)\s*(%|pt|px)', re.IGNORECASE)
 CSS_OPACITY = re.compile(r'(?<![\w-])opacity\s*:\s*([\d.]+)', re.IGNORECASE)
+
+
+def uppercase_song(text):
+    """
+    The text of a song's slide in the way the Songs plugin gives it to the display: in capitals, when the user chose
+    that for all songs.
+    """
+    if text and Registry().get('settings').value('songs/uppercase songs'):
+        return '{uc}' + text + '{/uc}'
+    return text
 
 
 def paired_tags():

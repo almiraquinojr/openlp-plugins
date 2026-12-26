@@ -1,0 +1,431 @@
+openapi: 3.1.0
+info:
+  title: SongSync server API
+  version: "1"
+  summary: What a server must offer for the SongSync OpenLP plugin to sync with it.
+  description: |
+    This file describes the requests and replies. The rules a server must follow, such as when a push is a
+    conflict, are in [API.md](API.md): read both before writing a server.
+  license:
+    name: GPL-3.0-or-later
+    identifier: GPL-3.0-or-later
+servers:
+  - url: "{server}"
+    description: The Server URL from the plugin's settings. It may include a path.
+    variables:
+      server:
+        default: http://127.0.0.1:8080
+security:
+  - token: []
+tags:
+  - name: sync
+    description: Needed by every server.
+  - name: restore
+    description: Needed only by servers that list `deletions` in `features`.
+
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      tags: [sync]
+      summary: Server ID, latest revision and supported features
+      description: Must answer without a token, and with a wrong one. The plugin calls it before each sync.
+      security: []
+      responses:
+        "200":
+          description: The server is up.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/songs/changes:
+    get:
+      operationId: getChanges
+      tags: [sync]
+      summary: Songs changed after a revision, lowest revision first
+      description: While `more` is true, the client asks again with `since` set to the returned `cursor`.
+      parameters:
+        - name: since
+          in: query
+          description: Return songs with a revision greater than this.
+          schema:
+            type: integer
+            default: 0
+        - name: include_deleted
+          in: query
+          description: >-
+            `1` includes deleted songs. Otherwise leave them out, since a client that did not ask would import them.
+          schema:
+            type: integer
+            enum: [0, 1]
+            default: 0
+        - name: limit
+          in: query
+          description: >-
+            The most songs to return. The default and maximum are the server's choice. The server in this repository
+            uses 200 and 1000.
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: One page of changes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Changes"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/songs/sync:
+    post:
+      operationId: pushSongs
+      tags: [sync]
+      summary: Send new, edited and deleted songs
+      description: |
+        Check the whole request before storing anything, and store it in one transaction. A conflict is not an error:
+        the reply is still 200, with one result per song.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Push"
+      responses:
+        "200":
+          description: One result per song, in the order sent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PushReply"
+        "400":
+          description: The request is not valid. Nothing was stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          description: >-
+            The request is too large. The plugin sends about 4 MB at most, unless a single song is larger. The server
+            in this repository accepts 10 MB.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/songs:
+    get:
+      operationId: listSongs
+      tags: [restore]
+      summary: Every song, deleted ones included, without lyrics
+      responses:
+        "200":
+          description: All songs.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SongInfo"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/songs/{uuid}:
+    get:
+      operationId: getSongXml
+      tags: [restore]
+      summary: One song's last OpenLyrics XML, deleted or not
+      parameters:
+        - name: uuid
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/Uuid"
+      responses:
+        "200":
+          description: The XML exactly as it was received.
+          content:
+            application/xml:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: There is no such song.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+components:
+  securitySchemes:
+    token:
+      type: http
+      scheme: bearer
+      description: The API token from the plugin's settings.
+
+  responses:
+    Unauthorized:
+      description: The token is missing, wrong or revoked.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: The same as 401 to the plugin. The server in this repository always uses 401.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    TooManyRequests:
+      description: Optional rate limit. The plugin shows the text of `error` to the user.
+      headers:
+        Retry-After:
+          description: Seconds to wait. The plugin does not read it.
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+
+  schemas:
+    Uuid:
+      type: string
+      format: uuid
+      description: Identifies the song on every computer. Made by the client, lowercase with hyphens.
+      examples: [3f2b8c1e-5d0a-4c7e-9b1f-2a6d4e8f0c11]
+
+    LastModified:
+      type: [string, "null"]
+      description: >-
+        When the song was last edited: ISO 8601 in the sending computer's local time, without a time zone. For display
+        only.
+      examples: ["2026-12-01T09:30:00"]
+
+    Revision:
+      type: integer
+      minimum: 1
+      description: >-
+        The number of the last change to the song, from one counter for the whole server that never goes back.
+      examples: [7]
+
+    OpenLyrics:
+      type: string
+      minLength: 1
+      description: The song as OpenLyrics XML. Stored and returned unchanged.
+
+    Health:
+      type: object
+      description: >-
+        The plugin works without any of these fields, but without `server_id` and `revision` it cannot notice that a
+        server lost its data.
+      properties:
+        status:
+          type: string
+          examples: [ok]
+        protocol:
+          type: integer
+          examples: [1]
+        server_id:
+          type: string
+          description: Identifies this set of data. Changes when the data is reset or restored from a backup.
+          examples: [7f0c1c1e-6f0b-4a39-9a53-0f6a3b1f7f55]
+        revision:
+          type: integer
+          minimum: 0
+          description: The latest revision, or 0 with no songs.
+          examples: [7]
+        features:
+          type: array
+          description: Optional parts of the protocol the server supports. The only one is `deletions`.
+          items:
+            type: string
+          examples: [[deletions]]
+
+    SongInfo:
+      type: object
+      required: [uuid, title, revision]
+      properties:
+        uuid:
+          $ref: "#/components/schemas/Uuid"
+        title:
+          type: string
+          examples: [Amazing Grace]
+        last_modified:
+          $ref: "#/components/schemas/LastModified"
+        revision:
+          $ref: "#/components/schemas/Revision"
+        pushed_by:
+          type: [string, "null"]
+          description: The name of the computer that sent the last change.
+          examples: [Church]
+        deleted:
+          type: boolean
+          default: false
+        received_at:
+          type: string
+          format: date-time
+          description: When the server stored the last change, in UTC. The plugin sorts deleted songs by this text.
+          examples: ["2026-12-01T09:31:12+00:00"]
+
+    Song:
+      description: A song with its lyrics.
+      allOf:
+        - $ref: "#/components/schemas/SongInfo"
+        - type: object
+          required: [openlyrics]
+          properties:
+            openlyrics:
+              $ref: "#/components/schemas/OpenLyrics"
+
+    Changes:
+      type: object
+      required: [songs, cursor, more]
+      properties:
+        songs:
+          type: array
+          items:
+            $ref: "#/components/schemas/Song"
+        cursor:
+          type: integer
+          description: The revision of the last song returned, or `since` when there are none.
+          examples: [7]
+        more:
+          type: boolean
+          description: Whether there are further songs after `cursor`.
+
+    BaseRevision:
+      type: [integer, "null"]
+      description: The server revision this change is based on, or null when the client has none for the song.
+      examples: [7]
+
+    PushedSong:
+      type: object
+      description: A new or edited song. Pushing a deleted song this way restores it.
+      required: [uuid, title, openlyrics]
+      properties:
+        uuid:
+          $ref: "#/components/schemas/Uuid"
+        title:
+          type: string
+        last_modified:
+          $ref: "#/components/schemas/LastModified"
+        openlyrics:
+          $ref: "#/components/schemas/OpenLyrics"
+        base_revision:
+          $ref: "#/components/schemas/BaseRevision"
+        deleted:
+          type: boolean
+          const: false
+
+    PushedDeletion:
+      type: object
+      description: Deletes a song. The server keeps its last version.
+      required: [uuid, deleted]
+      properties:
+        uuid:
+          $ref: "#/components/schemas/Uuid"
+        title:
+          type: [string, "null"]
+        last_modified:
+          $ref: "#/components/schemas/LastModified"
+        base_revision:
+          $ref: "#/components/schemas/BaseRevision"
+        deleted:
+          type: boolean
+          const: true
+
+    Push:
+      type: object
+      required: [songs]
+      properties:
+        client:
+          type: string
+          description: The program sending, for logs.
+          examples: [openlp-songsync]
+        version:
+          type: string
+          description: The version of that program, for logs.
+          examples: ["0.5.0"]
+        protocol:
+          type: integer
+          examples: [1]
+        instance:
+          type: string
+          description: The sending computer's name. Returned as `pushed_by`.
+          examples: [Church]
+        songs:
+          type: array
+          description: The plugin sends at most 200.
+          items:
+            oneOf:
+              - $ref: "#/components/schemas/PushedSong"
+              - $ref: "#/components/schemas/PushedDeletion"
+
+    PushResult:
+      type: object
+      required: [uuid, status, revision]
+      properties:
+        uuid:
+          $ref: "#/components/schemas/Uuid"
+        status:
+          type: string
+          enum: [created, updated, unchanged, conflict]
+          description: >-
+            `created`: the UUID was new. `updated`: `base_revision` was current. `unchanged`: there was nothing to
+            store. `conflict`: the song changed since `base_revision`, and nothing was stored.
+        revision:
+          type: [integer, "null"]
+          description: The song's revision now. Null for a deletion of a song the server never had.
+          examples: [8]
+        title:
+          type: [string, "null"]
+          description: The stored title for a deletion or a conflict, otherwise the title sent.
+
+    PushReply:
+      type: object
+      required: [results]
+      description: The plugin reads only `results`.
+      properties:
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/PushResult"
+        cursor:
+          type: integer
+          description: The server's latest revision.
+        created:
+          type: integer
+        updated:
+          type: integer
+        unchanged:
+          type: integer
+        conflicts:
+          type: integer
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: What went wrong, for people to read.
+          examples: ["songs[0]: title must be a string"]

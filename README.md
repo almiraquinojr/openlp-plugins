@@ -10,7 +10,7 @@ in OpenLP is modified or rebuilt. This project was called *OpenLP Plugins* befor
 | [SongSync](songsync/README.md) | Keeps the song libraries of several computers in step, through a [server](songsync/server/README.md). |
 | [WPS Office](wps-office/README.md) | Shows presentations with WPS Office, on computers without PowerPoint. Windows only. |
 | [Service Automation](service-automation/README.md) | Starts items of the service by itself: at a time of the day, or when another one ends, such as a welcome image after a video. With a countdown. |
-| [Tweaks](tweaks/README.md) | Small corrections of OpenLP, to choose from: no black screen when a theme's background video loops, or between songs with the same one, and that video comes back after a hidden screen. |
+| [Tweaks](tweaks/README.md) | Small corrections of OpenLP, to choose from: no black screen when a theme's background video loops, or between songs with the same one; that video comes back after a hidden screen, and edited songs and custom slides change in the service. |
 | [Toolbox Updates](toolbox-updates/README.md) | Offers updates of these plugins when OpenLP starts. Comes with any of them. |
 
 ## Install
@@ -95,6 +95,7 @@ With OpenLP closed:
   installed OpenLP on Windows, with a video of 3 to 4 seconds.
 - `.venv\Scripts\python tweaks\tests\openlp_session.py <video> <OpenLP.exe>` plays a short video in an installed OpenLP on
   Windows, as a theme's background and from the Media library, and looks at the screen for black in between.
+  `tweaks\tests\service_session.py` edits songs and custom slides that are in the service, in an OpenLP from source.
 - `.venv\Scripts\python toolbox-updates\tests\openlp_session.py` delivers an update to OpenLP from a server on this computer.
   With the path of an installed `OpenLP.exe`, it uses that one.
 - `pwsh installer\installer-test.ps1` checks the Windows installer in a temporary folder.

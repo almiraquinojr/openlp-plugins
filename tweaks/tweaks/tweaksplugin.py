@@ -40,19 +40,20 @@ from openlp.core.ui.style import is_ui_theme_dark
 from openlp.core.version import get_version
 
 from .lib.hiddenvideo import HiddenVideo
+from .lib.serviceupdate import ServiceUpdate
 from .lib.themevideo import ThemeVideo
 from .lib.tweakstab import TweaksTab
 
 log = logging.getLogger(__name__)
 
-__version__ = '0.1.0'
+__version__ = '0.2.0'
 
 # The 3.1.x releases this plugin was written for: 3.1.7 and later
 SUPPORTED_SERIES = (3, 1)
 FIRST_SUPPORTED_PATCH = 7
 
 # In the order of the settings tab
-TWEAKS = [ThemeVideo, HiddenVideo]
+TWEAKS = [ThemeVideo, HiddenVideo, ServiceUpdate]
 
 # Settings.value() raises KeyError for unknown keys, and State reads the status while the plugin is constructed
 Settings.extend_default_settings({

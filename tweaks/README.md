@@ -43,6 +43,21 @@ On from the start. OpenLP only has the background video of a theme follow the sc
 With this tweak, the video is shown and hidden as it should be. It applies from the next time you hide or show the
 screen.
 
+### Edited songs and custom slides change in the service
+
+On from the start. The service has copies of its songs and custom slides, and OpenLP only updates the one that you edit
+from the service itself. With this tweak, all copies change as soon as you save, wherever you edit: in the library, from
+Preview or from the service. You do not have to add the item again.
+
+- An item that is live changes on the screen too, on the slide where it is. A hidden screen stays hidden, and slides that
+  play by themselves go on.
+- The notes, the timed slides and the place in the service stay. So does a theme that you chose for the item in the
+  service.
+- Save the service afterwards, as after any other change to it.
+
+OpenLP's own *Update service from song edit*, in *Settings > Configure OpenLP > Songs*, can be on or off. It is only for
+songs that are edited in the library.
+
 ## Adding a tweak
 
 Make a subclass of `Tweak` (`tweaks/lib/tweak.py`) in a module of its own, and add it to `TWEAKS` in

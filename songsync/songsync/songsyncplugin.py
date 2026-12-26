@@ -47,12 +47,13 @@ from .lib.conflictdialog import ConflictDialog
 from .lib.progressdialog import ProgressDialog
 from .lib.reportdialog import SyncReportDialog
 from .lib.restoredialog import RestoreDialog
+from .lib.reviewdialog import ReviewDialog
 from .lib.settingstab import SongSyncTab
 from .lib.sync import CHECK_TIMEOUT, Change, Stage, SyncClient, SyncEngine, SyncError
 
 log = logging.getLogger(__name__)
 
-__version__ = '0.4.1'
+__version__ = '0.5.0'
 
 # Settings.value() raises KeyError for unknown keys, and State calls set_status() (which reads
 # 'songsync/status') while the plugin is being constructed, so the defaults must exist before then.
@@ -293,6 +294,10 @@ class SongSyncPlugin(Plugin):
                     str(error) + '\n\n' + translate('SongSyncPlugin',
                                                     'Your changes are kept and will be sent at the next sync.'))
                 return True
+            if report.cancelled:
+                if report.entries:
+                    self.show_report(report)
+                return False
             # Only worth stopping for when something needs the user's attention.
             if report.conflicts or report.count(Change.FAILED, Change.RETRY):
                 self.show_report(report)
@@ -342,7 +347,8 @@ class SongSyncPlugin(Plugin):
 
     def sync_songs(self):
         """
-        Pull the server's changes, then push local ones, showing the progress in a window.
+        Pull the server's changes, let the user review the local ones, then push those, showing the progress in a
+        window.
 
         :return: A :class:`~.lib.sync.SyncReport`.
         :raises SyncError: When the sync fails.
@@ -353,13 +359,32 @@ class SongSyncPlugin(Plugin):
         run_call = client.run_call
         with ProgressDialog(self.main_window) as dialog:
             client.run_call = dialog.wait_for
+
+            def review(changes):
+                # The progress window would sit in front of the review, saying that something is going on.
+                dialog.hide()
+                try:
+                    return self.review_changes(changes)
+                finally:
+                    dialog.show()
+
             try:
-                return self._run_sync(songs_manager, server_url, client, dialog.show_progress)
+                return self._run_sync(songs_manager, server_url, client, dialog.show_progress, review)
             finally:
                 # The client is used again to resolve conflicts, without this window to block OpenLP meanwhile.
                 client.run_call = run_call
 
-    def _run_sync(self, songs_manager, server_url, client, progress):
+    def review_changes(self, changes):
+        """
+        Show the songs a sync is about to send, for the user to decide about each.
+
+        :param changes: A list of :class:`~.lib.sync.LocalChange`.
+        :return: A dict of song UUID to :class:`~.lib.sync.Decision`, or None when the user cancels.
+        """
+        dialog = ReviewDialog(self.main_window, changes)
+        return dialog.decisions if dialog.exec() == QtWidgets.QDialog.Accepted else None
+
+    def _run_sync(self, songs_manager, server_url, client, progress, review):
         """The sync itself, for :meth:`sync_songs`."""
         server_id, server_revision = client.server_info()
         cursor, same_server = self._server_state(server_url, server_id, server_revision)
@@ -367,6 +392,8 @@ class SongSyncPlugin(Plugin):
             # A different or reset server knows nothing of our revisions: start over, keeping the song UUIDs.
             log.info('SongSync server changed (%s, id %s): starting over', server_url, server_id)
             cursor = 0
+            # Every song here now counts as new, so discarding one would delete it instead of undoing an edit.
+            review = None
             links = self.manager.get_all_objects(SongLink)
             for link in links:
                 link.server_revision = None
@@ -375,7 +402,7 @@ class SongSyncPlugin(Plugin):
         # Kept for resolving this sync's conflicts afterwards.
         self.engine = engine = SyncEngine(songs_manager, self.manager, client)
         try:
-            report = engine.run(cursor, progress)
+            report = engine.run(cursor, progress, review)
         finally:
             # Songs may have been pulled even if the push then failed.
             progress(Stage.REFRESHING)
@@ -426,7 +453,8 @@ class SongSyncPlugin(Plugin):
         except SyncError as error:
             critical_error_message_box(translate('SongSyncPlugin', 'Sync Failed'), str(error))
             return
-        self.show_report(report)
+        if report.entries or not report.cancelled:
+            self.show_report(report)
 
     def show_report(self, report):
         """

@@ -57,8 +57,7 @@ def _cell(text, colors, number_color, number, mark):
 
 def render_rows(rows, dark=True):
     """
-    Render :func:`~.songdiff.compare_songs` rows as an HTML table for a :class:`QTextBrowser`: this computer's
-    version on the left, the other on the right.
+    Render :func:`~.songdiff.compare_songs` rows as an HTML table for a :class:`QTextBrowser`.
     """
     palette = DARK_COLORS if dark else LIGHT_COLORS
     parts = ['<table width="100%" cellspacing="0" cellpadding="2" style="font-family: Consolas, \'Courier New\', '

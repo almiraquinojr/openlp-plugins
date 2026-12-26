@@ -19,7 +19,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>. #
 ##########################################################################
 """
-Line-by-line comparison of two versions of a song, for showing a conflict side by side.
+Line-by-line comparison of two versions of a song, for showing them side by side.
 
 Both versions are OpenLyrics XML, as the server stores them and as :class:`OpenLyrics` exports local songs.
 """
@@ -34,6 +34,10 @@ NS = {'ol': NAMESPACE}
 VERSE_NAMES = {'v': 'Verse', 'c': 'Chorus', 'b': 'Bridge', 'p': 'Pre-Chorus', 'i': 'Intro', 'e': 'Ending',
                'o': 'Other'}
 
+# Compared after the lyrics: a label, and where the details are under <properties>.
+DETAILS = (('Copyright', 'ol:copyright'), ('CCLI number', 'ol:ccliNo'), ('Comments', 'ol:comments/ol:comment'),
+           ('Topics', 'ol:themes/ol:theme'))
+
 SAME, CHANGED, REMOVED, ADDED = 'same', 'changed', 'removed', 'added'
 
 
@@ -44,6 +48,8 @@ class SongContent:
     verses: list = field(default_factory=list)
     verse_order: str = ''
     authors: list = field(default_factory=list)
+    # The other details, by label: see DETAILS.
+    details: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -104,6 +110,13 @@ def parse_song(xml):
     content.title = (titles[0].text or '').strip() if titles else ''
     content.verse_order = ' '.join((root.findtext('ol:properties/ol:verseOrder', '', NS) or '').split())
     content.authors = [(author.text or '').strip() for author in root.findall('ol:properties/ol:authors/ol:author', NS)]
+    content.details['Alternate title'] = ', '.join((title.text or '').strip() for title in titles[1:])
+    for label, path in DETAILS:
+        content.details[label] = ', '.join((element.text or '').strip()
+                                           for element in root.findall(f'ol:properties/{path}', NS))
+    content.details['Songbooks'] = ', '.join(
+        f'{songbook.get("name", "")} {songbook.get("entry", "")}'.strip()
+        for songbook in root.findall('ol:properties/ol:songbooks/ol:songbook', NS))
     for verse in root.findall('ol:lyrics/ol:verse', NS):
         text = '\n'.join(_text(lines) for lines in verse.findall('ol:lines', NS))
         lines = [line.strip() for line in text.split('\n')]
@@ -162,12 +175,14 @@ def _fold_text(labels, line_count):
     return f'{subject} the same ({line_count} line{"" if line_count == 1 else "s"})'
 
 
-def compare_songs(left_xml, right_xml):
+def compare_songs(left_xml, right_xml, left_name='this computer', right_name='the other computer'):
     """
     Compare two versions of a song.
 
-    :param str left_xml: This computer's version, as OpenLyrics XML, or None when it deleted the song.
-    :param str right_xml: The other computer's version, as OpenLyrics XML, or None when it deleted the song.
+    :param str left_xml: The version on the left, as OpenLyrics XML, or None when that side does not have the song.
+    :param str right_xml: The version on the right, as OpenLyrics XML, or None when that side does not have the song.
+    :param str left_name: Whose version is on the left, for verses that only it has.
+    :param str right_name: Whose version is on the right.
     :return: A list of :class:`Row`; identical verses are folded into one ``fold`` row per run.
     """
     # With one side deleted, the other is shown whole, on its own side.
@@ -195,12 +210,14 @@ def compare_songs(left_xml, right_xml):
         if one_sided:
             pass
         elif left_lines is None:
-            label += ' (only on the other computer)'
+            label += f' (only on {right_name})'
         elif right_lines is None:
-            label += ' (only on this computer)'
+            label += f' (only on {left_name})'
         rows.append(Row('section', label))
         rows.extend(_line_rows(left_lines or [], right_lines or []))
     flush()
     rows.extend(_value_rows('Verse order', left.verse_order, right.verse_order))
     rows.extend(_value_rows('Authors', ', '.join(left.authors), ', '.join(right.authors)))
+    for label in {**left.details, **right.details}:
+        rows.extend(_value_rows(label, left.details.get(label, ''), right.details.get(label, '')))
     return rows

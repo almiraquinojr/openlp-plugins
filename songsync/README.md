@@ -69,10 +69,12 @@ out (after 5 seconds). Hover over the status to see the error.
 
 1. **Pull.** Fetch every song the server changed since this install's last sync. New songs are imported;
    songs already here are updated in place.
-2. **Push.** Send the songs that are new here or edited since the last sync.
+2. **Review.** Show the songs added, edited or deleted here since the last sync, and choose what happens to each
+   (see *Reviewing* below). Skipped when there are none.
+3. **Push.** Send the songs you chose to send.
 
 While it runs, a window shows what the sync is doing and how many songs it has handled. OpenLP cannot be used until
-it is done, and the sync cannot be cancelled.
+it is done, and apart from the review the sync cannot be cancelled.
 
 The result window lists every song received, sent, deleted or restored, with the computer that changed it and
 when, filtered by the *All*, *Received*, *Sent* and *Conflicts* tabs. *Copy Log* copies the list as text.
@@ -83,6 +85,17 @@ changed, shows the conflict) and *Could not import* (the server's OpenLyrics XML
 - **Identity.** Each song gets a UUID, stored in the plugin's own database
   (`<data folder>/songsync/songsync.sqlite`). OpenLP's song database is not altered. Songs with the same local
   id on two computers stay separate songs.
+- **Reviewing.** *Review Changes* lists what this computer is about to send. Select a song to compare the server's
+  version (left) with this computer's (right). Choose with the icons next to each song, or for *All songs* with the
+  buttons above the list, where a legend explains them; the chosen one is highlighted:
+  - *Send* (green arrow, the default) sends the change to the server and so to the other computers.
+  - *Don't send yet* (yellow clock) keeps the change on this computer only. The next sync asks again.
+  - *Discard* (red undo arrow) undoes the change here: an edited song goes back to the server's version, a deleted
+    song comes back, and a new song is deleted. This cannot be undone, so it asks for confirmation first.
+
+  *Cancel* sends and discards nothing; what the server had for this computer has been received by then. A song in
+  conflict is not in this list, see *Conflicts*. The first sync with a server, or with one that was reset, sends
+  everything without a review.
 - **Conflicts.** If a song was edited here and on another computer since the last sync, the sync leaves it
   alone and does not send it. *Resolve Conflicts…* shows both versions side by side (changed lines in red and
   green, unchanged verses folded) and lets you keep this computer's version, the other computer's, or both as
@@ -135,7 +148,7 @@ which returns no songs.
 **Push:** `POST <server>/api/songs/sync`
 
 ```json
-{"client": "openlp-songsync", "version": "0.4.1", "protocol": 1, "instance": "Church",
+{"client": "openlp-songsync", "version": "0.5.0", "protocol": 1, "instance": "Church",
  "songs": [{"uuid": "…", "title": "…", "last_modified": "…", "openlyrics": "<song …>", "base_revision": 7}]}
 ```
 

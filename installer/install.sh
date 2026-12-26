@@ -576,8 +576,7 @@ show_next_steps() {
         say '- SongSync, the first time: enter the server in Settings > Configure OpenLP > SongSync.'
     fi
     if contains "$chosen" serviceautomation; then
-        say '- Service Automation: right-click an item in the service, and choose Start at Time of Day or'
-        say '  When It Ends.'
+        say '- Service Automation: right-click an item in the service, and choose Automation.'
     fi
     if contains "$chosen" tweaks; then say '- Tweaks: choose them in Settings > Configure OpenLP > Tweaks.'; fi
 }

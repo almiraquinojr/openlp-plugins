@@ -34,12 +34,11 @@ from PyQt5 import QtCore, QtWidgets
 from serviceautomation import serviceautomationplugin
 from serviceautomation.serviceautomationplugin import ServiceAutomationPlugin, is_supported
 from serviceautomation.lib import countdown as countdowns
+from serviceautomation.lib.automationdialog import AutomationDialog
 from serviceautomation.lib.countdown import Countdown, format_seconds, get_countdown, replace_time
 from serviceautomation.lib.countdowndialog import CountdownDialog
 from serviceautomation.lib.ending import Action, Ending, ensure_ending, get_ending, get_start, set_start
-from serviceautomation.lib.endingdialog import EndingDialog
 from serviceautomation.lib.clock import next_moment, show_time
-from serviceautomation.lib.startdialog import StartDialog
 from openlp.core.common.actions import ActionList
 from openlp.core.lib import ItemCapabilities
 from openlp.core.lib.plugin import PluginStatus
@@ -399,7 +398,7 @@ def test_edited_live_item_with_a_theme(openlp):
 
 def test_dialog(openlp, qtbot):
     video, slides, welcome, talk = openlp.items
-    dialog = EndingDialog(None, openlp.items, 0, 5)
+    dialog = AutomationDialog(None, openlp.items, 0, 5)
     qtbot.addWidget(dialog)
     assert dialog.buttons[Action.Nothing].isChecked() and not dialog.seconds_spin_box.isEnabled()
     assert set(dialog.buttons) == {Action.Nothing, Action.Next, Action.Item, Action.Again}
@@ -410,31 +409,59 @@ def test_dialog(openlp, qtbot):
     dialog.accept()
     ending = get_ending(video)
     assert (ending.action, ending.target, ending.seconds) == (Action.Item, get_ending(welcome).id, 3)
-    again = EndingDialog(None, openlp.items, 0, 5)
+    again = AutomationDialog(None, openlp.items, 0, 5)
     qtbot.addWidget(again)
     assert again.item_combo_box.currentData() is welcome
     assert again.buttons[Action.Item].isChecked() and again.seconds_spin_box.value() == 3
 
 
 def test_dialog_for_slides(openlp, qtbot):
-    dialog = EndingDialog(None, openlp.items, 1, 8)
+    dialog = AutomationDialog(None, openlp.items, 1, 8)
     qtbot.addWidget(dialog)
     assert set(dialog.buttons) == {Action.Nothing, Action.Next, Action.Item, Action.Blank, Action.Theme}
     assert dialog.seconds_spin_box.value() == 8 and dialog.seconds_spin_box.minimum() == 1
 
 
+def test_dialog_keeps_both_choices(openlp, qtbot):
+    video = openlp.items[0]
+    dialog = AutomationDialog(None, openlp.items, 0, 5)
+    qtbot.addWidget(dialog)
+    dialog.check_box.setChecked(True)
+    dialog.time_edit.setTime(QtCore.QTime(9, 55))
+    dialog.buttons[Action.Next].setChecked(True)
+    dialog.accept()
+    assert get_start(video) == '09:55' and get_ending(video).action == Action.Next
+    again = AutomationDialog(None, openlp.items, 0, 5)
+    qtbot.addWidget(again)
+    assert again.check_box.isChecked() and again.buttons[Action.Next].isChecked()
+    again.check_box.setChecked(False)
+    again.accept()
+    assert get_start(video) is None and get_ending(video).action == Action.Next
+
+
+def test_dialog_when_the_item_to_go_to_was_removed(openlp, qtbot):
+    video = openlp.items[0]
+    setattr(video, 'auto_advance', Ending(action=Action.Item, target='gone'))
+    dialog = AutomationDialog(None, openlp.items, 0, 5)
+    qtbot.addWidget(dialog)
+    assert dialog.item_combo_box.currentData() is None
+    dialog.check_box.setChecked(True)
+    dialog.accept()
+    assert (get_ending(video).action, get_ending(video).target) == (Action.Item, 'gone')
+
+
 def test_menu(openlp, monkeypatch):
     manager, action = openlp.manager, openlp.plugin.service_list.action
-    for position, is_visible in enumerate([True, True, True, False]):
+    for position in range(4):
         manager.repaint_service_list(position, -1)
         manager.menu.aboutToShow.emit()
-        assert action.isVisible() is is_visible
+        assert action.isVisible()
 
     def answer(dialog):
         dialog.buttons[Action.Next].setChecked(True)
         dialog.accept()
         return True
-    monkeypatch.setattr(EndingDialog, 'exec', answer)
+    monkeypatch.setattr(AutomationDialog, 'exec', answer)
     manager.repaint_service_list(0, -1)
     action.trigger()
     assert manager.service_manager_list.topLevelItem(0).text(0) == 'Video  \u2192 next'
@@ -643,11 +670,13 @@ def test_next_moment():
 
 def test_start_dialog(openlp, qtbot, monkeypatch):
     manager, item = openlp.manager, openlp.items[3]
-    dialog = StartDialog(None, item)
+    dialog = AutomationDialog(None, openlp.items, 3, 5)
     qtbot.addWidget(dialog)
     assert dialog.time_edit.time().minute() % 5 == 0 and not dialog.time_edit.isEnabled()
+    # OpenLP is not told when a presentation ends
+    assert not dialog.buttons
     dialog.accept()
-    assert get_start(item) is None
+    assert get_start(item) is None and get_ending(item) is None
 
     def answer(dialog):
         dialog.check_box.setChecked(True)
@@ -655,11 +684,11 @@ def test_start_dialog(openlp, qtbot, monkeypatch):
         assert dialog.time_edit.isEnabled() and ' h ' in dialog.hint_label.text()
         dialog.accept()
         return True
-    monkeypatch.setattr(StartDialog, 'exec', answer)
+    monkeypatch.setattr(AutomationDialog, 'exec', answer)
     manager.repaint_service_list(3, -1)
     manager.menu.aboutToShow.emit()
-    assert openlp.plugin.service_list.start_action.isVisible()
-    openlp.plugin.service_list.start_action.trigger()
+    assert openlp.plugin.service_list.action.isVisible()
+    openlp.plugin.service_list.action.trigger()
     assert get_start(item) == '09:55'
     assert manager.service_manager_list.topLevelItem(3).text(0) == f'{show_time("09:55")}  Talk'
     choose(openlp.items[0], Action.Next)
@@ -869,7 +898,7 @@ def test_adding_and_editing_a_countdown(openlp, monkeypatch):
 
 def test_dialog_for_the_end_of_a_countdown(openlp, qtbot):
     item = countdowns.make_item(Countdown('', 300))
-    dialog = EndingDialog(None, [item, *openlp.items], 0, 5)
+    dialog = AutomationDialog(None, [item, *openlp.items], 0, 5)
     qtbot.addWidget(dialog)
     assert dialog.seconds_spin_box.minimum() == dialog.seconds_spin_box.value() == 0
 

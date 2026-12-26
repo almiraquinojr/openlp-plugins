@@ -76,8 +76,16 @@ such a line within one slide stay in the slide list.
 ## Backgrounds of single slides
 
 OpenLP gives all slides of a song the background of its theme. In interactive mode, each slide can have an image, a
-video or a colour of its own instead. Under the slides are the backgrounds to choose from: *Add...* adds your own, and
-image and video files can be dropped there, or right onto a slide.
+video or a colour of its own instead. The backgrounds to choose from are under the slides. They start collapsed: click
+*Backgrounds* to show them, in these tabs:
+
+- **Media** and **Colours** are your own. The first, empty place in each adds one. Image and video files can also be
+  dropped in *Media*, or right onto a slide.
+- **OpenLP Images** and **OpenLP Media** have the images and videos that are in OpenLP's own libraries already. One that
+  you use is copied to *Media*, so it stays when the original is moved or removed from the library. A video there has no
+  picture until it was used once.
+
+To use one:
 
 - **Drag a background onto a slide.** In the middle it is for that slide only, at the left also for those before it, and
   at the right also for those after it.
@@ -86,6 +94,8 @@ image and video files can be dropped there, or right onto a slide.
 - **Double-click it** to use it for all slides.
 - **The button on a slide**, or a right-click, has the same choices in a menu, for the background selected below.
 - **The ✕ next to the background's name** goes back to the theme's.
+- **Right-click a background** and choose *Remove from Slides* to take it off all slides of the song that have it, or
+  *Delete* to delete your own file or colour. Select more than one with Ctrl or Shift to do so for all of them.
 
 A chorus has its background each time the verse order has it. When a slide is split in two, both have it, and it moves
 along with its text. Undo works for backgrounds too. They show in Preview, in Live, and in services.

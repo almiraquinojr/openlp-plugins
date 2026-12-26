@@ -32,9 +32,10 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from openlp.core.common.i18n import translate
 from openlp.core.display.render import remove_chords, remove_tags
 
-from .backgrounds import IMAGE_SUFFIXES, VIDEO, VIDEO_SUFFIXES, add_media, background_color, background_image, \
-    is_media_file
+from .backgrounds import IMAGE, IMAGE_SUFFIXES, VIDEO, VIDEO_SUFFIXES, add_media, background_color, \
+    background_image, is_media_file
 from .icons import editor_icon
+from .library import has_library, library_path, list_library
 from .lyricsformatting import insert_tagged_text
 from .switchstyle import switch_style
 from .videostills import make_stills
@@ -285,6 +286,14 @@ def render_thumbnail(slide, theme, size, screen_height, background=None):
     return pixmap
 
 
+def is_video(background):
+    """
+    Whether a background is a video, also one that is still in OpenLP's library.
+    """
+    path = library_path(background)
+    return path.suffix.lower() in VIDEO_SUFFIXES if path else background.startswith(VIDEO)
+
+
 def background_name(background):
     """
     What a background is called.
@@ -292,8 +301,7 @@ def background_name(background):
     color = background_color(background)
     if color:
         return color.name()
-    kind, _separator, name = background.partition(':')
-    return ('▶ ' if kind + ':' == VIDEO else '') + Path(name).stem
+    return ('▶ ' if is_video(background) else '') + Path(background.partition(':')[2]).stem
 
 
 # ---- Drag and drop ---------------------------------------------------------------------------------------------------
@@ -317,7 +325,7 @@ def has_background(mime_data):
 
 def take_background(mime_data):
     """
-    The background that was dropped. A file is added to the tray's first.
+    The background that was dropped. A file from another program is added to the tray's first.
 
     :return: The background, or None when it cannot be used
     """
@@ -828,30 +836,173 @@ class SlideGrid(QtWidgets.QWidget):
 
 # ---- The tray --------------------------------------------------------------------------------------------------------
 
+class TrayDelegate(QtWidgets.QStyledItemDelegate):
+    """
+    Makes the pictures in the tray when they come into view, as there can be hundreds.
+    """
+    def paint(self, painter, option, index):
+        self.parent().make_picture(self.parent().item(index.row()))
+        super().paint(painter, option, index)
+
+
 class TrayList(QtWidgets.QListWidget):
     """
-    Backgrounds to drag.
+    Backgrounds to drag. Each item has its background as UserRole.
     """
     filesDropped = QtCore.pyqtSignal(list)
+    # The first item was clicked, which is there to add a background
+    addClicked = QtCore.pyqtSignal()
 
-    def __init__(self, parent):
+    PICTURE_ROLE = QtCore.Qt.ItemDataRole.UserRole + 1
+    HAS_PICTURE_ROLE = QtCore.Qt.ItemDataRole.UserRole + 2
+
+    def __init__(self, parent, name, empty_text='', can_add=False, takes_files=False):
+        """
+        :param name: What is in the list, for screen readers
+        :param empty_text: What to show when there are no backgrounds
+        :param can_add: Whether the first item is one to add a background
+        :param takes_files: Whether files can be dropped on it
+        """
         super().__init__(parent)
+        self.can_add = can_add
+        self.setAccessibleName(name)
+        self.setToolTip(translate('InteractiveEditorPlugin', 'Drag it onto a slide or into the text. Double-click to '
+                                  'use it for all slides.'))
         self.setFont(_small_font())
+        self.setItemDelegate(TrayDelegate(self))
         self.setViewMode(QtWidgets.QListView.ViewMode.IconMode)
         self.setFlow(QtWidgets.QListView.Flow.LeftToRight)
         self.setWrapping(False)
         self.setMovement(QtWidgets.QListView.Movement.Static)
+        # With Ctrl and Shift, to remove more than one
+        self.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setIconSize(TILE_SIZE)
         self.setSpacing(3)
         self.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setHorizontalScrollMode(QtWidgets.QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setDragEnabled(True)
         # What is dragged goes to the viewport, which setMovement() has just made refuse it
-        self.setAcceptDrops(True)
-        self.viewport().setAcceptDrops(True)
+        self.setAcceptDrops(takes_files)
+        self.viewport().setAcceptDrops(takes_files)
         self.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
         self.setFixedHeight(TILE_SIZE.height() + self.fontMetrics().height() +
                             self.horizontalScrollBar().sizeHint().height() + 20)
+        self.empty_label = QtWidgets.QLabel(empty_text, self)
+        self.empty_label.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.empty_label.setWordWrap(True)
+        empty_layout = QtWidgets.QVBoxLayout(self)
+        empty_layout.setContentsMargins(TILE_SIZE.width() + 28 if can_add else 12, 12, 12, 12)
+        empty_layout.addWidget(self.empty_label)
+        self.itemClicked.connect(self._on_item_clicked)
+
+    # ---- What is in it -------------------------------------------------------------------------------------------
+
+    def show_backgrounds(self, backgrounds):
+        """
+        Fill the list. What was selected stays so.
+
+        :param backgrounds: The (background, picture) pairs: the path of its picture, or None to paint it as on a slide
+        """
+        selected = self.all_selected()
+        self.clear()
+        if self.can_add:
+            self._add_item(translate('InteractiveEditorPlugin', 'Add...'), None).setFlags(
+                QtCore.Qt.ItemFlag.ItemIsEnabled)
+        for background, picture in backgrounds:
+            item = self._add_item(background_name(background), background)
+            item.setData(self.PICTURE_ROLE, str(picture) if picture else None)
+            item.setSelected(background in selected)
+        self.empty_label.setVisible(not backgrounds)
+
+    def _add_item(self, name, background):
+        # The size of the picture that it gets later
+        placeholder = QtGui.QPixmap(TILE_SIZE)
+        placeholder.fill(QtCore.Qt.GlobalColor.transparent)
+        item = QtWidgets.QListWidgetItem(QtGui.QIcon(placeholder), self.fontMetrics().elidedText(
+            name, QtCore.Qt.TextElideMode.ElideRight, TILE_SIZE.width()))
+        item.setData(QtCore.Qt.ItemDataRole.UserRole, background)
+        item.setData(QtCore.Qt.ItemDataRole.AccessibleTextRole, name)
+        self.addItem(item)
+        return item
+
+    def make_picture(self, item):
+        """
+        Give an item its picture, when it does not have it yet.
+        """
+        if item.data(self.HAS_PICTURE_ROLE):
+            return
+        item.setData(self.HAS_PICTURE_ROLE, True)
+        background = item.data(QtCore.Qt.ItemDataRole.UserRole)
+        size = TILE_SIZE * self.devicePixelRatioF()
+        pixmap = QtGui.QPixmap(size)
+        pixmap.fill(QtGui.QColor('#000000') if background else QtCore.Qt.GlobalColor.transparent)
+        painter = QtGui.QPainter(pixmap)
+        if background:
+            self._paint_picture(painter, background, item.data(self.PICTURE_ROLE), size)
+        else:
+            self._paint_add(painter, size)
+        painter.end()
+        pixmap.setDevicePixelRatio(self.devicePixelRatioF())
+        icon = QtGui.QIcon(pixmap)
+        # (Qt would make it grey or blue)
+        icon.addPixmap(pixmap, QtGui.QIcon.Mode.Selected)
+        item.setIcon(icon)
+
+    @staticmethod
+    def _paint_picture(painter, background, picture, size):
+        pixmap = load_image(picture, size) if picture else None
+        if pixmap:
+            painter.drawPixmap(0, 0, pixmap)
+        elif not paint_background(painter, background, size) and is_video(background):
+            side = size.height() // 2
+            editor_icon('video', color='#b0b0b0').paint(
+                painter, QtCore.QRect((size.width() - side) // 2, (size.height() - side) // 2, side, side))
+
+    def _paint_add(self, painter, size):
+        """
+        An empty place with a plus.
+        """
+        color = self.palette().color(QtGui.QPalette.ColorRole.Text)
+        color.setAlphaF(.6)
+        unit = size.height() / TILE_SIZE.height()
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        painter.setPen(QtGui.QPen(color, unit, QtCore.Qt.PenStyle.DashLine))
+        painter.drawRoundedRect(QtCore.QRectF(0, 0, size.width(), size.height()).adjusted(unit, unit, -unit, -unit),
+                                4 * unit, 4 * unit)
+        painter.setPen(QtGui.QPen(color, 2 * unit))
+        center, arm = QtCore.QPointF(size.width() / 2, size.height() / 2), 8 * unit
+        painter.drawLine(center - QtCore.QPointF(arm, 0), center + QtCore.QPointF(arm, 0))
+        painter.drawLine(center - QtCore.QPointF(0, arm), center + QtCore.QPointF(0, arm))
+
+    def all_selected(self):
+        """
+        The selected backgrounds.
+        """
+        return [item.data(QtCore.Qt.ItemDataRole.UserRole) for item in self.selectedItems()]
+
+    def selected(self):
+        """
+        The selected background, or None when there is not exactly one.
+        """
+        backgrounds = self.all_selected()
+        return backgrounds[0] if len(backgrounds) == 1 else None
+
+    # ---- Adding --------------------------------------------------------------------------------------------------
+
+    def _on_item_clicked(self, item):
+        if self.can_add and self.row(item) == 0:
+            self.addClicked.emit()
+
+    def keyPressEvent(self, event):
+        if event.key() in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter, QtCore.Qt.Key.Key_Space) and \
+                self.can_add and self.currentRow() == 0:
+            # Accepted, as Enter would also press the window's Save button
+            event.accept()
+            self.addClicked.emit()
+        else:
+            super().keyPressEvent(event)
+
+    # ---- Drag and drop -------------------------------------------------------------------------------------------
 
     def mimeTypes(self):
         return [BACKGROUND_MIME]
@@ -859,7 +1010,9 @@ class TrayList(QtWidgets.QListWidget):
     def mimeData(self, items):
         mime_data = QtCore.QMimeData()
         if items:
-            mime_data.setData(BACKGROUND_MIME, json.dumps(items[0].data(QtCore.Qt.ItemDataRole.UserRole)).encode())
+            # Slides get one: with more selected, the one the mouse is on
+            item = self.currentItem() if self.currentItem() in items else items[0]
+            mime_data.setData(BACKGROUND_MIME, json.dumps(item.data(QtCore.Qt.ItemDataRole.UserRole)).encode())
         return mime_data
 
     def supportedDropActions(self):
@@ -898,104 +1051,150 @@ class TrayList(QtWidgets.QListWidget):
 
 class BackgroundTray(QtWidgets.QWidget):
     """
-    The backgrounds to choose from: images and videos on one page, colours on the other.
+    The backgrounds to choose from, on pages: the user's images and videos, colours, and what is in OpenLP's own
+    libraries. It can be collapsed, leaving only the button that shows it again.
     """
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName('background_tray')
-        layout = QtWidgets.QHBoxLayout(self)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred, QtWidgets.QSizePolicy.Policy.Fixed)
+        layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
-        buttons = QtWidgets.QVBoxLayout()
-        buttons.setSpacing(2)
-        self.media_button = self._add_button(buttons, translate('InteractiveEditorPlugin', 'Media'))
-        self.colors_button = self._add_button(buttons, translate('InteractiveEditorPlugin', 'Colours'))
-        self.media_button.setCheckable(True)
-        self.colors_button.setCheckable(True)
+        header = QtWidgets.QHBoxLayout()
+        self.collapse_button = QtWidgets.QToolButton(self)
+        self.collapse_button.setText(translate('InteractiveEditorPlugin', 'Backgrounds'))
+        self.collapse_button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.collapse_button.setAutoRaise(True)
+        self.collapse_button.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
+        self.collapse_button.clicked.connect(lambda: self.set_collapsed(not self.is_collapsed))
+        # As high as the buttons of the pages, so that it stays in its place without them
+        self.collapse_button.setFixedHeight(self.collapse_button.fontMetrics().height() + 8)
+        self._let_shrink(self.collapse_button)
+        header.addWidget(self.collapse_button)
+        self.page_switch = QtWidgets.QWidget(self)
+        self.page_switch.setObjectName('background_page_switch')
+        self.page_switch.setStyleSheet(switch_style(self.palette()))
+        switch_layout = QtWidgets.QHBoxLayout(self.page_switch)
+        switch_layout.setContentsMargins(0, 0, 0, 0)
+        switch_layout.setSpacing(0)
+        header.addWidget(self.page_switch)
+        header.addStretch()
+        layout.addLayout(header)
         self.page_group = QtWidgets.QButtonGroup(self)
-        self.page_group.addButton(self.media_button, 0)
-        self.page_group.addButton(self.colors_button, 1)
-        self.media_button.setChecked(True)
-        self.add_button = self._add_button(buttons, translate('InteractiveEditorPlugin', 'Add...'))
-        buttons.addStretch()
-        layout.addLayout(buttons)
         self.pages = QtWidgets.QStackedWidget(self)
-        hint = translate('InteractiveEditorPlugin', 'Drag it onto a slide or into the text. Double-click to use it for '
-                         'all slides.')
-        self.media_list, self.color_list = TrayList(self), TrayList(self)
-        for tray_list in self.lists():
-            tray_list.setToolTip(hint)
-            self.pages.addWidget(tray_list)
-        self.media_list.setAccessibleName(translate('InteractiveEditorPlugin', 'Background images and videos'))
-        self.color_list.setAccessibleName(translate('InteractiveEditorPlugin', 'Background colours'))
-        self.empty_label = QtWidgets.QLabel(translate(
-            'InteractiveEditorPlugin', 'Drop images and videos here, or press Add, to use them as the background of '
-            'slides.'), self.media_list)
-        self.empty_label.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.empty_label.setWordWrap(True)
-        self.empty_label.setMargin(12)
-        empty_layout = QtWidgets.QVBoxLayout(self.media_list)
-        empty_layout.addWidget(self.empty_label)
-        layout.addWidget(self.pages, 1)
-        self.setFixedHeight(self.media_list.height())
-        self.page_group.idClicked.connect(self.pages.setCurrentIndex)
+        layout.addWidget(self.pages)
+        self.media_list = self._add_page(
+            translate('InteractiveEditorPlugin', 'Media'),
+            translate('InteractiveEditorPlugin', 'Background images and videos'),
+            translate('InteractiveEditorPlugin', 'Drop images and videos here, or press Add, to use them as the '
+                      'background of slides.'), can_add=True, takes_files=True)
+        self.color_list = self._add_page(translate('InteractiveEditorPlugin', 'Colours'),
+                                         translate('InteractiveEditorPlugin', 'Background colours'), can_add=True)
+        # By the kind of files in it
+        self.library_lists = {
+            IMAGE: self._add_page(translate('InteractiveEditorPlugin', 'OpenLP Images'),
+                                  translate('InteractiveEditorPlugin', "Images in OpenLP's library"),
+                                  translate('InteractiveEditorPlugin', "There are no images in OpenLP's Images "
+                                            'library.')),
+            VIDEO: self._add_page(translate('InteractiveEditorPlugin', 'OpenLP Media'),
+                                  translate('InteractiveEditorPlugin', "Videos in OpenLP's library"),
+                                  translate('InteractiveEditorPlugin', "There are no videos in OpenLP's Media "
+                                            'library.'))}
+        # It would take the height that lists usually want
+        self.pages.setFixedHeight(self.media_list.height())
+        self.page_group.button(0).setChecked(True)
+        self.page_group.idClicked.connect(self._on_page_clicked)
+        self.set_collapsed(True)
 
-    def _add_button(self, layout, text):
-        button = QtWidgets.QToolButton(self)
+    @staticmethod
+    def _let_shrink(button):
+        """
+        Keep a button from making the slides wider than the user wants them, which leaves less for the text.
+        """
+        button.setMinimumWidth(24)
+        button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Maximum, QtWidgets.QSizePolicy.Policy.Fixed)
+
+    def _add_page(self, text, name, empty_text='', **options):
+        page = TrayList(self, name, empty_text, **options)
+        button = QtWidgets.QToolButton(self.page_switch)
         button.setText(text)
-        button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
-        layout.addWidget(button)
-        return button
+        button.setCheckable(True)
+        button.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
+        button.setFixedHeight(button.fontMetrics().height() + 8)
+        self._let_shrink(button)
+        self.page_switch.layout().addWidget(button)
+        self.page_group.addButton(button, self.pages.addWidget(page))
+        return page
+
+    def page_button(self, tray_list):
+        """
+        The button that shows a list.
+        """
+        return self.page_group.button(self.pages.indexOf(tray_list))
 
     def lists(self):
-        return self.media_list, self.color_list
+        return [self.pages.widget(page) for page in range(self.pages.count())]
+
+    @property
+    def is_collapsed(self):
+        return self.pages.isHidden()
+
+    def set_collapsed(self, is_collapsed):
+        self.pages.setVisible(not is_collapsed)
+        self.page_switch.setVisible(not is_collapsed)
+        self.collapse_button.setArrowType(QtCore.Qt.ArrowType.RightArrow if is_collapsed else
+                                          QtCore.Qt.ArrowType.DownArrow)
+        self.collapse_button.setToolTip(translate('InteractiveEditorPlugin', 'Show the backgrounds') if is_collapsed
+                                        else translate('InteractiveEditorPlugin', 'Hide the backgrounds'))
+        self._fill_library()
+
+    def _show_page(self, page):
+        self.page_group.button(page).setChecked(True)
+        self.pages.setCurrentIndex(page)
+
+    def _on_page_clicked(self, page):
+        self._show_page(page)
+        self._fill_library()
+
+    def _fill_library(self):
+        """
+        Get what is in OpenLP's library, when that is the page that is shown.
+        """
+        for kind, tray_list in self.library_lists.items():
+            if not self.is_collapsed and tray_list is self.pages.currentWidget():
+                try:
+                    tray_list.show_backgrounds(list_library(kind))
+                except Exception:
+                    log.exception("Could not get the files in OpenLP's library")
 
     def show_backgrounds(self, media, colors):
         """
-        Fill both pages. What was selected stays so.
+        Fill the pages of the user's own backgrounds, and show those of the libraries that OpenLP has.
         """
-        for tray_list, backgrounds in ((self.media_list, media), (self.color_list, colors)):
-            selected = self._selected_in(tray_list)
-            tray_list.clear()
-            for background in backgrounds:
-                size = TILE_SIZE * self.devicePixelRatioF()
-                pixmap = QtGui.QPixmap(size)
-                pixmap.fill(QtGui.QColor('#000000'))
-                painter = QtGui.QPainter(pixmap)
-                paint_background(painter, background, size)
-                painter.end()
-                pixmap.setDevicePixelRatio(self.devicePixelRatioF())
-                name = background_name(background)
-                item = QtWidgets.QListWidgetItem(QtGui.QIcon(pixmap), tray_list.fontMetrics().elidedText(
-                    name, QtCore.Qt.TextElideMode.ElideRight, TILE_SIZE.width()))
-                item.setData(QtCore.Qt.ItemDataRole.UserRole, background)
-                item.setData(QtCore.Qt.ItemDataRole.AccessibleTextRole, name)
-                tray_list.addItem(item)
-                if background == selected:
-                    tray_list.setCurrentItem(item)
-        self.empty_label.setVisible(not media)
-
-    @staticmethod
-    def _selected_in(tray_list):
-        items = tray_list.selectedItems()
-        return items[0].data(QtCore.Qt.ItemDataRole.UserRole) if items else None
+        self.media_list.show_backgrounds([(background, None) for background in media])
+        self.color_list.show_backgrounds([(background, None) for background in colors])
+        for kind, tray_list in self.library_lists.items():
+            is_there = has_library(kind)
+            self.page_button(tray_list).setVisible(is_there)
+            if not is_there and tray_list is self.pages.currentWidget():
+                self._show_page(0)
 
     def selected(self):
         """
         The background selected on the page that is shown, or None.
         """
-        return self._selected_in(self.pages.currentWidget())
+        return self.pages.currentWidget().selected()
 
     def select(self, background):
         """
-        Show a background and select it.
+        Go to the page of a background and select it.
         """
         for page, tray_list in enumerate(self.lists()):
             for row in range(tray_list.count()):
                 if tray_list.item(row).data(QtCore.Qt.ItemDataRole.UserRole) == background:
-                    self.page_group.button(page).setChecked(True)
-                    self.pages.setCurrentIndex(page)
-                    tray_list.setCurrentRow(row)
+                    self._show_page(page)
+                    tray_list.setCurrentRow(row, QtCore.QItemSelectionModel.SelectionFlag.ClearAndSelect)
                     tray_list.scrollToItem(tray_list.item(row))
 
 

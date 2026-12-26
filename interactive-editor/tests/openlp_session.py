@@ -52,6 +52,10 @@ update%20check=false
 status=1
 [custom]
 status=1
+[images]
+status=1
+[media]
+status=1
 [api]
 update%20check=false
 """
@@ -301,6 +305,23 @@ def run_backgrounds(form, songs, song_id, edit_from_preview):
             '[Verse 1]\nAmazing grace\nhow sweet the sound\n\nthat saved a wretch\nlike me\n\n'
             '[Chorus 1]\nPraise God\npraise God\n\n[Verse 2]\nI once was lost\nbut now am found')
         check(until(lambda: len(editor._slides) == 4), 'the song has four slides')
+        tray = editor.background_tray
+        check(tray.is_collapsed, 'the backgrounds start collapsed')
+        tray.collapse_button.click()
+        for plugin, files in (('image_plugin', ["It's green.png"]), ('media_plugin', ['Sea.mp4', 'Song.mp3'])):
+            for name in files:
+                if not Path(SANDBOX, name).exists():
+                    Path(SANDBOX, name).write_bytes(b'')
+                # (Its own way to add files asks for a folder first)
+                item_class = Registry().get(plugin).media_item.item_class
+                Registry().get(plugin).manager.save_object(item_class(name=name, file_path=str(Path(SANDBOX, name))))
+        for kind, names in (('video:', ['▶ Sea']), ('image:', ["It's green"])):
+            library = tray.library_lists[kind]
+            tray.page_button(library).click()
+            pump(.3)
+            check([library.item(row).text() for row in range(library.count())] == names,
+                  "OpenLP's library is there to choose from: {kind}".format(kind=kind[:-1]))
+            form.grab().save(SANDBOX + '/library-{kind}.png'.format(kind=kind[:-1]))
         green = editor.add_files([SANDBOX + "/It's green.png"])
         check(green == "image:It's green.png" and editor.background_tray.selected() == green, 'an image is added')
         editor.set_slide_background(1, 'only', green)
@@ -344,7 +365,6 @@ def run_backgrounds(form, songs, song_id, edit_from_preview):
     songs.media_item.list_view.setCurrentRow(0)
     songs.media_item.on_add_click()
     pump(.4)
-    from pathlib import Path
     service_manager.set_file_name(Path(SANDBOX, 'service.osz'))
     service_manager.save_file()
     service_manager.load_file(Path(SANDBOX, 'service.osz'))

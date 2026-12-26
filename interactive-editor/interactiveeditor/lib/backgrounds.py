@@ -169,6 +169,19 @@ def _is_same_file(first, second):
                 return True
 
 
+def find_media(source):
+    """
+    The background that is a copy of an image or video, or None when it was not added.
+
+    :param source: The path of the file
+    """
+    folder, size = media_folder(), source.stat().st_size
+    for path in folder.iterdir() if folder.is_dir() else ():
+        if is_media_file(path) and path.stat().st_size == size and _is_same_file(path, source):
+            return _kind_of(path) + path.name
+    return None
+
+
 def add_media(source, make_stills):
     """
     Copy an image or video to the plugin's folder, so that it stays when the original is moved. One that is there
@@ -186,10 +199,9 @@ def add_media(source, make_stills):
         return None
     folder = media_folder()
     folder.mkdir(parents=True, exist_ok=True)
-    for path in folder.iterdir():
-        if is_media_file(path) and path.stat().st_size == source.stat().st_size and \
-                _is_same_file(path, source):
-            return kind + path.name
+    added = find_media(source)
+    if added:
+        return added
     target, number = folder / source.name, 2
     while target.exists():
         target = folder / '{stem} ({number}){suffix}'.format(stem=source.stem, number=number, suffix=source.suffix)
@@ -349,11 +361,11 @@ class BackgroundStore:
         temporary.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding='utf-8')
         os.replace(temporary, self.path)
 
-    def count_uses(self, background):
+    def count_uses(self, *backgrounds):
         """
-        The number of songs and custom slides with a background.
+        The number of songs and custom slides with any of some backgrounds.
         """
-        return sum(any(entry['background'] == background for entry in item['parts'])
+        return sum(any(entry['background'] in backgrounds for entry in item['parts'])
                    for items in self._read().values() for item in items.values())
 
 

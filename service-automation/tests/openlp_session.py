@@ -141,8 +141,12 @@ def choose(position, action, target=None, seconds=0, picture=None):
             dialog.item_combo_box.setCurrentIndex(dialog.item_combo_box.findText(target, QtCore.Qt.MatchContains))
         dialog.seconds_spin_box.setValue(seconds)
         if picture:
+            # With a start too, only for the picture
+            dialog.check_box.setChecked(True)
+            dialog.time_edit.setTime(QtCore.QTime(10, 0))
             until(lambda: False, .3)
             dialog.grab().save(str(sandbox / picture))
+            dialog.check_box.setChecked(False)
         dialog.accept()
     QtCore.QTimer.singleShot(300, answer)
     Registry().get('service_automation_plugin').service_list.action.trigger()
@@ -156,11 +160,9 @@ def choose_start(position, hour, minute):
         dialog = QtWidgets.QApplication.activeModalWidget()
         dialog.check_box.setChecked(True)
         dialog.time_edit.setTime(QtCore.QTime(hour, minute))
-        until(lambda: False, .3)
-        dialog.grab().save(str(sandbox / 'start.png'))
         dialog.accept()
     QtCore.QTimer.singleShot(300, answer)
-    Registry().get('service_automation_plugin').service_list.start_action.trigger()
+    Registry().get('service_automation_plugin').service_list.action.trigger()
 
 
 def choose_countdown(action, seconds, theme=None):

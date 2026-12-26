@@ -27,46 +27,38 @@ from openlp.core.common.i18n import translate
 from openlp.core.common.mixins import RegistryProperties
 from openlp.core.lib.ui import create_widget_action
 
+from .automationdialog import AutomationDialog
 from .clock import show_time
 from .countdown import fill_item, get_countdown, make_item
 from .countdowndialog import CountdownDialog
 from .ending import Action, actions_for, get_ending, get_start
-from .endingdialog import EndingDialog
-from .startdialog import StartDialog
 
 
 class ServiceList(RegistryProperties):
     """
     Adds to OpenLP's service manager.
     """
-    def __init__(self, icon, start_icon, countdown_icon, on_changed):
+    def __init__(self, icon, countdown_icon, on_changed):
         """
-        :param icon: The menu's icon for the end.
-        :param start_icon: The menu's icon for the start.
+        :param icon: The menu's icon for the automation of an item.
         :param countdown_icon: The icon for the button and the menu of countdowns.
-        :param on_changed: Called when the user chose what happens at the end.
+        :param on_changed: Called when the user chose for an item.
         """
         self.icon = icon
-        self.start_icon = start_icon
         self.countdown_icon = countdown_icon
         self.on_changed = on_changed
         self.action = None
-        self.start_action = None
         self.edit_action = None
         self.add_action = None
 
     def add(self):
         manager = self.service_manager
-        self.action = create_widget_action(manager.menu, text=translate('ServiceAutomationPlugin', '&When It Ends...'),
+        self.action = create_widget_action(manager.menu, text=translate('ServiceAutomationPlugin', 'Au&tomation...'),
                                            icon=self.icon, triggers=self.on_choose)
-        # Not only "Start", as OpenLP has a "Start Time": where in a video to start
-        self.start_action = create_widget_action(
-            manager.menu, text=translate('ServiceAutomationPlugin', 'Start at Time of &Day...'), icon=self.start_icon,
-            triggers=self.on_choose_start)
         self.edit_action = create_widget_action(
             manager.menu, text=translate('ServiceAutomationPlugin', 'Edit &Countdown...'), icon=self.countdown_icon,
             triggers=self.on_edit_countdown)
-        for action in (self.edit_action, self.start_action, self.action):
+        for action in (self.edit_action, self.action):
             # create_widget_action() puts it at the end
             manager.menu.removeAction(action)
             manager.menu.insertAction(manager.auto_play_slides_menu.menuAction(), action)
@@ -90,20 +82,20 @@ class ServiceList(RegistryProperties):
     def remove(self):
         manager = self.service_manager
         manager.menu.aboutToShow.disconnect(self.on_menu)
-        for action in (self.edit_action, self.start_action, self.action):
+        for action in (self.edit_action, self.action):
             manager.menu.removeAction(action)
             action.deleteLater()
         manager.toolbar.removeAction(self.add_action)
         del manager.toolbar.actions['addCountdown']
         self.add_action.deleteLater()
-        self.action = self.start_action = self.edit_action = self.add_action = None
+        self.action = self.edit_action = self.add_action = None
         # Uncovers the class's own method
         del manager._repaint_service_list
         manager.repaint_service_list(manager.find_service_item()[0], -1)
 
     def on_menu(self):
         item = self.service_manager.get_service_item()
-        self.action.setVisible(bool(item) and bool(actions_for(item)))
+        self.action.setVisible(bool(item))
         self.edit_action.setVisible(bool(item) and get_countdown(item) is not None)
 
     def on_choose(self, checked=False):
@@ -112,22 +104,11 @@ class ServiceList(RegistryProperties):
         if position == -1:
             return
         items = [entry['service_item'] for entry in manager.service_items]
-        dialog = EndingDialog(self.main_window, items, position, manager.settings.value('core/loop delay'))
+        dialog = AutomationDialog(self.main_window, items, position, manager.settings.value('core/loop delay'))
         if dialog.exec():
             manager.repaint_service_list(position, -1)
             manager.set_modified()
             self.on_changed()
-        dialog.deleteLater()
-
-    def on_choose_start(self, checked=False):
-        manager = self.service_manager
-        position = manager.find_service_item()[0]
-        if position == -1:
-            return
-        dialog = StartDialog(self.main_window, manager.service_items[position]['service_item'])
-        if dialog.exec():
-            manager.repaint_service_list(position, -1)
-            manager.set_modified()
         dialog.deleteLater()
 
     def on_add_countdown(self, checked=False):

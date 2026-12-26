@@ -12,11 +12,16 @@ It also adds a **countdown**, such as "We start in 05:00".
 See [the main README](../README.md#install). It needs OpenLP **3.1.7 or a later 3.1.x**; on anything else it disables
 itself.
 
+## Choosing for an item
+
+Right-click an item in the service and choose *Automation...*. One window has both when it starts and what happens when
+it ends:
+
+![Choosing when a video starts, and what happens when it ends](docs/dialog.png)
+
 ## When an item ends
 
-![Choosing what happens when a video ends](docs/dialog.png)
-
-Right-click an item in the service, choose *When It Ends...* and then one of these:
+Under *When it ends*, choose one of these:
 
 | | Videos and audio | Songs, custom slides, Bible verses and images |
 |---|---|---|
@@ -46,9 +51,7 @@ slides, which starts again from the beginning when you show it again.
 
 ## At a time of the day
 
-![Choosing the time](docs/start.png)
-
-Right-click an item in the service and choose *Start at Time of Day...*. Any item can have a time, also a presentation.
+Under *Start*, turn on *Start by itself at* and choose the time. Any item can have a time, also a presentation.
 (OpenLP's own *Start Time* is something else: where in a video to begin.)
 
 One minute before the time, a notice appears above the service. *Don't Start* skips the item for that day:
@@ -73,8 +76,8 @@ Choose *Add Countdown* in the toolbar of the service, the button with a stopwatc
   at once.
 - *For* takes the same time each time the item goes live.
 
-To play the opening video when it reaches zero, right-click the countdown and choose *When It Ends...*. It can also start
-by itself, with *Start at Time of Day...*. If you choose neither, it stays at 00:00.
+To play the opening video when it reaches zero, right-click the countdown, choose *Automation...*, and then the video
+under *When it ends*. If you choose nothing there, it stays at 00:00. It can also start by itself, under *Start*.
 
 Under *Theme* you can give the countdown a theme of its own, which it then has whatever *Theme Level* is in OpenLP's
 settings. *Default* is the theme that other items in the service get. A computer that does not have the chosen theme uses
@@ -94,6 +97,6 @@ While the screen is blanked, the time goes on, but nothing happens at zero until
 
 - The choices are saved in the service file. A computer without the plugin can open that file too, but loses them when it
   saves it. A countdown is a custom slide there, on which the time stands still.
-- Presentations (PowerPoint, Impress, PDF) have no *When It Ends...*, as OpenLP is not told when they end. They can be
-  the item to go to.
+- Presentations (PowerPoint, Impress, PDF) can only have a start, as OpenLP is not told when they end. They can be the
+  item to go to.
 - Only items in the service count, not those shown from the library.

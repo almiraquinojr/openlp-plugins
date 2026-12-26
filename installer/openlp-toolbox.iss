@@ -667,7 +667,7 @@ begin
   if WizardIsComponentSelected('wpsoffice') then
     Text := Text + #13#10 + #13#10 + 'WPS Office: set Presentations to Active in Settings > Manage Plugins.';
   if WizardIsComponentSelected('serviceautomation') then
-    Text := Text + #13#10 + #13#10 + 'Service Automation: right-click an item in the service, and choose Start at Time of Day or When It Ends.';
+    Text := Text + #13#10 + #13#10 + 'Service Automation: right-click an item in the service, and choose Automation.';
   if WizardIsComponentSelected('tweaks') then
     Text := Text + #13#10 + #13#10 + 'Tweaks: choose them in Settings > Configure OpenLP > Tweaks.';
   if BackupFolder <> '' then

@@ -57,6 +57,8 @@ def describe(kind):
         Change.CONFLICT: translate('SongSyncPlugin.ReportDialog', 'Conflict: changed on both'),
         Change.RETRY: translate('SongSyncPlugin.ReportDialog', 'Changed elsewhere meanwhile: next sync'),
         Change.FAILED: translate('SongSyncPlugin.ReportDialog', 'Could not import'),
+        Change.HELD: translate('SongSyncPlugin.ReportDialog', 'Not sent: kept for later'),
+        Change.DISCARDED: translate('SongSyncPlugin.ReportDialog', 'Change discarded here'),
     }.get(kind, kind)
 
 
@@ -71,6 +73,10 @@ def entry_icon(kind):
         return qta.icon('mdi.upload', color=SENT_COLOR)
     if kind == Change.FAILED:
         return qta.icon('mdi.close-circle', color=ERROR_COLOR)
+    if kind == Change.HELD:
+        return qta.icon('mdi.clock-outline', color=WARNING_COLOR)
+    if kind == Change.DISCARDED:
+        return qta.icon('mdi.undo', color=DELETE_COLOR)
     return qta.icon('mdi.alert', color=WARNING_COLOR)
 
 
@@ -115,6 +121,9 @@ class SyncReportDialog(QtWidgets.QDialog):
                 if conflicts == 1 else translate('SongSyncPlugin.ReportDialog',
                                                  'Sync complete: {count} songs need a decision').format(count=conflicts)
             self.title_label.setText(text)
+        elif report.cancelled:
+            self.title_label.setText(translate('SongSyncPlugin.ReportDialog',
+                                               'Changes received. Nothing was sent.'))
         else:
             self.title_label.setText(translate('SongSyncPlugin.ReportDialog', 'Sync complete'))
         self.details_label = QtWidgets.QLabel(

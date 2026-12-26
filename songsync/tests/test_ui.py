@@ -36,8 +36,10 @@ from songsync.lib.conflictdialog import ConflictDialog, render_rows
 from songsync.lib.progressdialog import ProgressDialog
 from songsync.lib.reportdialog import SyncReportDialog, format_time
 from songsync.lib.restoredialog import RestoreDialog
+from songsync.lib.reviewdialog import ReviewDialog
 from songsync.lib.songdiff import ADDED, CHANGED, REMOVED, SAME, compare_songs, parse_song, verse_label
-from songsync.lib.sync import Change, Choice, Conflict, LogEntry, Stage, SyncError, SyncReport
+from songsync.lib.sync import (Change, Choice, Conflict, Decision, LocalChange, LogEntry, Stage, SyncError,
+                               SyncReport)
 
 
 def song_xml(title='Amazing Grace', verses=(('v1', 'Line one<br/>Line two'),), order='', authors=('John Newton',)):
@@ -734,7 +736,7 @@ def test_sync_shows_progress(MockedDBManager, MockedEngine, MockedClient, settin
     run_call = client.run_call
     dialogs = []
 
-    def run(_cursor, progress):
+    def run(_cursor, progress, _review):
         dialogs.append(progress.__self__)
         assert dialogs[0].isVisible()
         assert client.run_call is dialogs[0].wait_for
@@ -752,3 +754,183 @@ def test_sync_shows_progress(MockedDBManager, MockedEngine, MockedClient, settin
 
     assert not dialogs[0].isVisible()
     assert client.run_call is run_call
+
+
+# Reviewing local changes
+
+def make_changes():
+    """An edited, a new and a deleted song."""
+    remote = {'openlyrics': song_xml(), 'revision': 3, 'pushed_by': 'Church', 'title': 'Amazing Grace'}
+    return [LocalChange('edited', 'Amazing Grace', Change.SENT_UPDATE,
+                        song_xml(verses=[('v1', 'Line one<br/>Line 2')]), datetime(2026, 12, 18, 19, 41), remote),
+            LocalChange('new', 'Test song', Change.SENT_NEW, song_xml(title='Test song')),
+            LocalChange('deleted', 'Old song', Change.SENT_DELETE, remote=dict(remote))]
+
+
+def choose(dialog, uuid, decision):
+    dialog.row_buttons[uuid].buttons[decision].click()
+
+
+def chosen(buttons):
+    """The highlighted decisions of a row of buttons."""
+    return [decision for decision, button in buttons.buttons.items() if button.isChecked()]
+
+
+def test_compare_songs_details():
+    """Copyright, CCLI number and the other details are compared too"""
+    old = song_xml()
+    new = old.replace('<authors>', '<copyright>2022 Music</copyright><ccliNo>123</ccliNo><authors>')
+
+    rows = compare_songs(old, new)
+
+    assert [row.left for row in rows if row.kind == 'section'] == ['Copyright', 'CCLI number']
+    assert lines(rows) == [('', '2022 Music', ADDED), ('', '123', ADDED)]
+
+
+def test_review_sends_everything_by_default(settings):
+    """The first song is compared, and everything is sent unless changed"""
+    dialog = ReviewDialog(None, make_changes())
+
+    assert 'Line two' in dialog.diff_browser.toPlainText() and 'Line 2' in dialog.diff_browser.toPlainText()
+    assert 'Church' in dialog.left_label.text()
+    assert all(chosen(buttons) == [Decision.SEND] for buttons in dialog.row_buttons.values())
+    assert chosen(dialog.all_buttons) == [Decision.SEND]
+    assert dialog.sync_button.text() == 'Send 3 Songs'
+    with patch.object(dialog, 'confirm_discard') as confirm:
+        dialog.sync_button.click()
+    confirm.assert_not_called()
+    assert dialog.result() == QtWidgets.QDialog.Accepted
+    assert set(dialog.decisions.values()) == {Decision.SEND}
+
+
+def test_review_explains_the_icons(settings):
+    """A legend names every choice, in the order of the buttons"""
+    dialog = ReviewDialog(None, make_changes())
+
+    assert [label.text().split()[0] for label in dialog.legend_labels] == ['Send', 'Don\u2019t', 'Discard']
+    assert list(dialog.all_buttons.buttons) == [Decision.SEND, Decision.HOLD, Decision.DISCARD]
+
+
+def test_review_decides_for_one_song(settings):
+    """A row's button changes that song only, highlights the choice, and shows the song's changes"""
+    dialog = ReviewDialog(None, make_changes())
+
+    choose(dialog, 'new', Decision.HOLD)
+
+    assert dialog.decisions == {'edited': Decision.SEND, 'new': Decision.HOLD, 'deleted': Decision.SEND}
+    assert chosen(dialog.row_buttons['new']) == [Decision.HOLD]
+    assert chosen(dialog.row_buttons['edited']) == [Decision.SEND]
+    assert chosen(dialog.all_buttons) == []
+    assert dialog.song_tree.currentItem() is dialog.items['new']
+    assert dialog.sync_button.text() == 'Send 2 Songs'
+
+
+def test_review_choice_stays_when_clicked_again(settings):
+    """Clicking the chosen button again does not leave the song without a choice"""
+    dialog = ReviewDialog(None, make_changes())
+
+    choose(dialog, 'edited', Decision.SEND)
+
+    assert chosen(dialog.row_buttons['edited']) == [Decision.SEND]
+
+
+def test_review_decides_for_all_songs(settings):
+    """The buttons on top choose for every song, except to discard one that cannot be"""
+    changes = make_changes()
+    changes[0].remote = None
+    dialog = ReviewDialog(None, changes)
+
+    dialog.all_buttons.buttons[Decision.HOLD].click()
+    assert set(dialog.decisions.values()) == {Decision.HOLD}
+    assert dialog.sync_button.text() == 'Finish Without Sending'
+
+    dialog.all_buttons.buttons[Decision.DISCARD].click()
+    assert dialog.decisions == {'edited': Decision.HOLD, 'new': Decision.DISCARD, 'deleted': Decision.DISCARD}
+    assert chosen(dialog.all_buttons) == []
+
+
+@pytest.mark.parametrize('uuid, expected', [('edited', 'go back'), ('new', 'delete'), ('deleted', 'bring')])
+def test_review_says_what_discarding_does(settings, uuid, expected):
+    """The icons have tooltips, and names for screen readers"""
+    button = ReviewDialog(None, make_changes()).row_buttons[uuid].buttons[Decision.DISCARD]
+
+    assert expected in button.toolTip() and expected in button.accessibleName()
+
+
+@pytest.mark.parametrize('button, accepted', [(QtWidgets.QMessageBox.Discard, True),
+                                              (QtWidgets.QMessageBox.Cancel, False)])
+def test_review_confirms_discarding(settings, button, accepted):
+    """Discarding asks first, naming the songs; declining goes back to the review"""
+    dialog = ReviewDialog(None, make_changes())
+    choose(dialog, 'new', Decision.DISCARD)
+    with patch('songsync.lib.reviewdialog.QtWidgets.QMessageBox.warning', return_value=button) as warning:
+        dialog.sync_button.click()
+
+    assert 'Test song' in warning.call_args.args[2] and 'deleted: 1' in warning.call_args.args[2]
+    assert (dialog.result() == QtWidgets.QDialog.Accepted) is accepted
+
+
+def test_review_without_server_version(settings):
+    """A song the server lost cannot be compared or discarded"""
+    change = make_changes()[0]
+    change.remote = None
+    dialog = ReviewDialog(None, [change])
+
+    assert not dialog.row_buttons['edited'].buttons[Decision.DISCARD].isEnabled()
+    assert 'no longer has this song' in dialog.diff_browser.toPlainText()
+
+
+def test_review_song_saved_without_changes(settings):
+    """A song saved again without changing it says so"""
+    change = make_changes()[0]
+    change.local_xml = change.remote['openlyrics']
+    dialog = ReviewDialog(None, [change])
+
+    assert 'are the same' in dialog.diff_browser.toPlainText()
+
+
+@pytest.mark.parametrize('result, expected', [(QtWidgets.QDialog.Accepted, {'u': Decision.SEND}),
+                                              (QtWidgets.QDialog.Rejected, None)])
+@patch('songsync.songsyncplugin.ReviewDialog')
+@patch('songsync.songsyncplugin.SyncClient')
+@patch('songsync.songsyncplugin.SyncEngine')
+@patch('songsync.songsyncplugin.DBManager')
+def test_sync_reviews_changes(MockedDBManager, MockedEngine, MockedClient, MockedReview, settings, state, result,
+                              expected):
+    """A sync with a known server asks for a review, with the progress window out of the way meanwhile"""
+    from songsync.songsyncplugin import SongSyncPlugin
+    Registry().register('songs_manager', MagicMock())
+    settings.setValue('songsync/server url', 'https://songs.example.org')
+    settings.setValue('songsync/cursor server', 'https://songs.example.org')
+    MockedClient.return_value.server_info.return_value = ('id', 1)
+    MockedReview.return_value.decisions = {'u': Decision.SEND}
+
+    def run(_cursor, progress, review):
+        window = progress.__self__
+
+        def show():
+            assert not window.isVisible()
+            return result
+
+        MockedReview.return_value.exec.side_effect = show
+        assert review(['change']) == expected
+        assert window.isVisible()
+        return SyncReport()
+
+    MockedEngine.return_value.run.side_effect = run
+    SongSyncPlugin().sync_songs()
+
+    assert MockedReview.call_args.args[1] == ['change']
+
+
+@pytest.mark.parametrize('entries, shown', [([], False), ([LogEntry(Change.RECEIVED_NEW, 'Song')], True)])
+def test_close_review_cancelled_keeps_openlp_open(settings, state, entries, shown):
+    """Cancelling the review on closing keeps OpenLP open, and shows what was received meanwhile"""
+    from songsync.songsyncplugin import PendingChanges
+    plugin = make_plugin(settings, PendingChanges(outgoing=1))
+    with patch('songsync.songsyncplugin.ask_before_closing', return_value='sync'), \
+            patch.object(plugin, 'sync_songs', return_value=SyncReport(entries=entries, cancelled=True)), \
+            patch.object(plugin, 'show_report') as show_report:
+        assert plugin.check_on_close() is False
+
+    assert show_report.called is shown

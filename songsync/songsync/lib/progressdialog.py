@@ -90,6 +90,8 @@ class ProgressDialog(QtWidgets.QDialog):
             text = translate('SongSyncPlugin.ProgressDialog', 'Receiving changes...')
             if done:
                 text = translate('SongSyncPlugin.ProgressDialog', 'Receiving changes... {done}').format(done=done)
+        elif stage == Stage.COMPARING:
+            text = translate('SongSyncPlugin.ProgressDialog', 'Comparing your changes with the server...')
         elif stage == Stage.PREPARING:
             text = translate('SongSyncPlugin.ProgressDialog',
                              'Preparing songs to send... {done} of {total}').format(done=done, total=total)

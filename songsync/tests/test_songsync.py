@@ -38,8 +38,9 @@ from openlp.plugins.songs.lib.openlyricsxml import OpenLyrics
 
 from songsync.lib.db import SongLink, init_schema as init_links_schema
 from songsync.lib.sync import (CHANGES_ENDPOINT, CHECK_TIMEOUT, HEALTH_ENDPOINT, REQUEST_TIMEOUT, SERVER_ONLINE,
-                               SERVER_TOKEN_REJECTED, SYNC_ENDPOINT, Change, Choice, Pending, SyncClient, SyncEngine,
-                               SyncError, copy_title, is_unencrypted_internet_url, push_batches, song_to_payload)
+                               SERVER_TOKEN_REJECTED, SYNC_ENDPOINT, Change, Choice, Decision, Pending, SyncClient,
+                               SyncEngine, SyncError, copy_title, is_unencrypted_internet_url, push_batches,
+                               song_to_payload)
 from songsync.lib.settingstab import (STATUS_CHECKING, STATUS_ICONS, STATUS_NOT_SET, STATUS_OFFLINE, STATUS_ONLINE,
                                       STATUS_TOKEN_REJECTED, SongSyncTab)
 from songsync.songsyncplugin import PendingChanges, SongSyncPlugin, instance_name
@@ -143,8 +144,8 @@ class Instance(object):
     def titles(self):
         return sorted(song.title for song in self.songs.get_all_objects(Song))
 
-    def sync(self):
-        report = self.engine.run(self.cursor)
+    def sync(self, review=None):
+        report = self.engine.run(self.cursor, review=review)
         self.cursor = report.cursor
         return report
 
@@ -221,7 +222,7 @@ def test_sync_songs_saves_cursor(settings, state):
     """A sync with the same server starts from the saved cursor and saves the new one with the server's id"""
     engine, link = _sync(settings, 'https://songs.example.org/', 'https://songs.example.org', 'id-1', 'id-1')
 
-    engine.run.assert_called_once_with(5, ANY)
+    engine.run.assert_called_once_with(5, ANY, ANY)
     assert link.server_revision == 4
     assert settings.value('songsync/cursor') == 9
     assert settings.value('songsync/server id') == 'id-1'
@@ -232,7 +233,7 @@ def test_sync_songs_new_server_starts_over(settings, state):
     """Pointing at a different server resets the cursor and every link's server state, but keeps UUIDs"""
     engine, link = _sync(settings, 'https://new.example.org', 'https://old.example.org', 'id-2', 'id-1')
 
-    engine.run.assert_called_once_with(0, ANY)
+    engine.run.assert_called_once_with(0, ANY, None)
     assert (link.uuid, link.server_revision, link.local_modified) == ('u', None, None)
     assert settings.value('songsync/cursor server') == 'https://new.example.org'
     assert settings.value('songsync/server id') == 'id-2'
@@ -242,7 +243,7 @@ def test_sync_songs_reset_server_starts_over(settings, state):
     """A server at the same URL with a new id (its data was reset or replaced) also starts over"""
     engine, link = _sync(settings, 'https://songs.example.org', 'https://songs.example.org', 'id-2', 'id-1')
 
-    engine.run.assert_called_once_with(0, ANY)
+    engine.run.assert_called_once_with(0, ANY, None)
     assert (link.uuid, link.server_revision, link.local_modified) == ('u', None, None)
     assert settings.value('songsync/server id') == 'id-2'
 
@@ -251,7 +252,7 @@ def test_sync_songs_adopts_first_server_id(settings, state):
     """With no id stored yet (synced before ids existed), the same URL carries on and the id is saved"""
     engine, link = _sync(settings, 'https://songs.example.org', 'https://songs.example.org', 'id-1', '')
 
-    engine.run.assert_called_once_with(5, ANY)
+    engine.run.assert_called_once_with(5, ANY, ANY)
     assert link.server_revision == 4
     assert settings.value('songsync/server id') == 'id-1'
 
@@ -261,7 +262,7 @@ def test_sync_songs_server_behind_cursor_starts_over(settings, state):
     engine, link = _sync(settings, 'https://songs.example.org', 'https://songs.example.org', 'id-2', '',
                          server_revision=4)
 
-    engine.run.assert_called_once_with(0, ANY)
+    engine.run.assert_called_once_with(0, ANY, None)
     assert (link.uuid, link.server_revision, link.local_modified) == ('u', None, None)
     assert settings.value('songsync/server id') == 'id-2'
 
@@ -271,7 +272,7 @@ def test_sync_songs_server_without_id(settings, state):
     engine, link = _sync(settings, 'https://songs.example.org', 'https://songs.example.org', None, 'id-1',
                          server_revision=None)
 
-    engine.run.assert_called_once_with(5, ANY)
+    engine.run.assert_called_once_with(5, ANY, ANY)
     assert link.server_revision == 4
     assert settings.value('songsync/server id') == ''
 
@@ -1296,3 +1297,167 @@ def test_run_reports_progress(instance_a, instance_b):
         (Stage.SENDING, 0, 2), (Stage.SENDING, 2, 2)]
     assert [call.args for call in received.call_args_list] == [
         (Stage.RECEIVING, 0, 0), (Stage.RECEIVING, 1, 0), (Stage.RECEIVING, 2, 0)]
+
+
+# Reviewing local changes before they are sent
+
+def _decide(decision, seen=None):
+    """A review that makes the same decision for every song, and adds the changes it was shown to ``seen``."""
+    def review(changes):
+        if seen is not None:
+            seen.extend(changes)
+        return {change.uuid: decision for change in changes}
+    return review
+
+
+def test_review_shows_both_versions(instance_a, instance_b, server):
+    """An edited song comes with the server's version and this computer's; a new one has no server version"""
+    song = _shared_song(instance_a, instance_b)
+    instance_a.edit(song, 'Test edit', datetime(2030, 1, 1))
+    instance_a.add_song('What a friend we have in Jesus.xml')
+    seen = []
+
+    report = instance_a.sync(_decide(Decision.SEND, seen))
+
+    edited, new = sorted(seen, key=lambda change: change.kind, reverse=True)
+    assert (edited.kind, edited.title, edited.remote['title']) == (Change.SENT_UPDATE, 'Test edit', 'Amazing Grace')
+    assert 'Test edit' in edited.local_xml and 'Test edit' not in edited.remote['openlyrics']
+    assert (new.kind, new.remote) == (Change.SENT_NEW, None)
+    assert edited.can_discard and new.can_discard
+    assert report.count(*Change.SENT) == 2
+
+
+def test_review_not_shown_without_changes(instance_a, instance_b):
+    """Nothing to send: nothing to review"""
+    _shared_song(instance_a, instance_b)
+    review = MagicMock()
+
+    instance_a.sync(review)
+
+    review.assert_not_called()
+
+
+def test_discard_edit_restores_server_version(instance_a, instance_b, server):
+    """A discarded edit is undone in place, never reaches the server, and is not offered again"""
+    song = _shared_song(instance_a, instance_b)
+    song_id, lyrics, revision = song.id, song.lyrics, server.revision
+    song.lyrics = song.lyrics.replace('Amazing', 'Testing')
+    instance_a.edit(song, 'Test edit', datetime(2030, 1, 1))
+
+    report = instance_a.sync(_decide(Decision.DISCARD))
+
+    assert [(entry.kind, entry.title) for entry in report.entries] == [(Change.DISCARDED, 'Test edit')]
+    assert (instance_a.song().id, instance_a.song().title, instance_a.song().lyrics) == \
+        (song_id, 'Amazing Grace', lyrics)
+    assert server.revision == revision
+    assert not instance_a.engine.pending(instance_a.cursor)
+    assert instance_a.sync().entries == instance_b.sync().entries == []
+
+
+def test_discarded_song_can_be_edited_again(instance_a, instance_b):
+    """After a discard, a later edit syncs as usual"""
+    song = _shared_song(instance_a, instance_b)
+    instance_a.edit(song, 'Test edit', datetime(2030, 1, 1))
+    instance_a.sync(_decide(Decision.DISCARD))
+
+    instance_a.edit(instance_a.song(), 'Real edit', datetime(2030, 1, 2))
+    instance_a.sync(_decide(Decision.SEND))
+    instance_b.sync()
+
+    assert instance_b.titles() == ['Real edit']
+
+
+def test_discard_new_song_deletes_it(instance_a, instance_b, server):
+    """A discarded new song is deleted here, leaving no trace to sync"""
+    _shared_song(instance_a, instance_b)
+    instance_a.add_song('What a friend we have in Jesus.xml')
+
+    instance_a.sync(_decide(Decision.DISCARD))
+
+    assert instance_a.titles() == ['Amazing Grace']
+    assert len(server.songs) == 1
+    assert len(instance_a.links.get_all_objects(SongLink)) == 1
+    assert instance_a.sync().entries == []
+
+
+def test_discard_deletion_brings_song_back(instance_a, instance_b, server):
+    """A discarded deletion restores the song under the same UUID, and it stays on the server"""
+    song = _shared_song(instance_a, instance_b)
+    (song_uuid,) = server.songs
+    instance_a.songs.delete_object(Song, song.id)
+    seen = []
+
+    instance_a.sync(_decide(Decision.DISCARD, seen))
+
+    assert [(change.kind, change.title, change.local_xml) for change in seen] == \
+        [(Change.SENT_DELETE, 'Amazing Grace', None)]
+    assert instance_a.titles() == ['Amazing Grace']
+    assert not server.songs[song_uuid]['deleted']
+    (link,) = instance_a.links.get_all_objects(SongLink)
+    assert (link.uuid, link.song_id) == (song_uuid, instance_a.song().id)
+    assert instance_a.sync().entries == []
+
+
+def test_held_change_is_offered_again(instance_a, instance_b, server):
+    """A change held back stays here, is not sent, and the next sync offers it again"""
+    song = _shared_song(instance_a, instance_b)
+    revision = server.revision
+    instance_a.edit(song, 'Not ready', datetime(2030, 1, 1))
+
+    held = instance_a.sync(_decide(Decision.HOLD))
+    assert [entry.kind for entry in held.entries] == [Change.HELD]
+    assert (server.revision, instance_a.titles()) == (revision, ['Not ready'])
+
+    assert instance_a.sync(_decide(Decision.SEND)).count(Change.SENT_UPDATE) == 1
+
+
+def test_each_song_gets_its_own_decision(instance_a, server):
+    """Only the songs chosen are sent; one the review leaves out is held back"""
+    sent = instance_a.add_song('Amazing Grace.xml')
+    instance_a.add_song('What a friend we have in Jesus.xml')
+
+    report = instance_a.sync(lambda changes: {change.uuid: Decision.SEND for change in changes
+                                              if change.title == sent.title})
+
+    assert [song['title'] for song in server.songs.values()] == ['Amazing Grace']
+    assert (report.count(Change.SENT_NEW), report.count(Change.HELD)) == (1, 1)
+
+
+def test_cancelled_review_sends_nothing(instance_a, instance_b, server):
+    """Cancelling keeps what was received, and sends and discards nothing"""
+    song = _shared_song(instance_a, instance_b)
+    instance_b.add_song('What a friend we have in Jesus.xml')
+    instance_b.sync()
+    revision = server.revision
+    instance_a.edit(song, 'Test edit', datetime(2030, 1, 1))
+
+    report = instance_a.sync(lambda _changes: None)
+
+    assert report.cancelled
+    assert [entry.kind for entry in report.entries] == [Change.RECEIVED_NEW]
+    assert server.revision == revision
+    assert 'Test edit' in instance_a.titles()
+    assert instance_a.engine.pending(instance_a.cursor).outgoing == 1
+
+
+def test_conflicts_are_not_reviewed(instance_a, instance_b):
+    """A song in conflict is decided in the conflict window, not in the review"""
+    _make_conflict(instance_a, instance_b)
+    review = MagicMock()
+
+    report = instance_b.sync(review)
+
+    assert len(report.conflicts) == 1
+    review.assert_not_called()
+
+
+def test_no_discard_when_server_lost_the_song(instance_a, instance_b, server):
+    """A change cannot be discarded without a server version to go back to"""
+    song = _shared_song(instance_a, instance_b)
+    instance_a.edit(song, 'Test edit', datetime(2030, 1, 1))
+    server.songs.clear()
+    seen = []
+
+    instance_a.sync(_decide(Decision.HOLD, seen))
+
+    assert [change.can_discard for change in seen] == [False]

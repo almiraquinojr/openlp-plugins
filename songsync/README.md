@@ -122,47 +122,9 @@ changed, shows the conflict) and *Could not import* (the server's OpenLyrics XML
 
 ## Server protocol (v1)
 
-Every request except `/health` sends `Authorization: Bearer <token>`. A server that refuses the token must
-answer HTTP 401 or 403, which the settings *Status* reports as a rejected token. Any other 4xx or 5xx reply
-counts as a failure, and the plugin shows its error. All replies are JSON except `GET /api/songs/<uuid>`.
-
-**Server ID:** `GET <server>/health` (no token needed) returns
-`{"status": "ok", "protocol": 1, "server_id": "…", "revision": 7, "features": ["deletions"]}`.
-The ID must stay the same for as long as the server keeps its data, and change when the data is reset.
-`revision` is the latest stored revision; a client whose cursor is past it knows the server lost data. Both are
-optional: without them a server is recognised by its URL only. `features` lists optional parts of the protocol;
-the only one so far is `deletions`.
-
-**Pull:** `GET <server>/api/songs/changes?since=<cursor>&include_deleted=1` returns songs with a revision above
-`since`, oldest first. Repeat with the returned `cursor` while `more` is true. Deleted songs are only included
-with `include_deleted=1`, marked `"deleted": true`. An optional `limit` caps the songs per page (the test server:
-200 by default, at most 1000). The settings *Status* checks the token with `?since=<latest revision>&limit=1`,
-which returns no songs.
-
-```json
-{"songs": [{"uuid": "…", "title": "…", "last_modified": "2026-12-01T09:30:00", "openlyrics": "<song …>",
-            "revision": 7, "pushed_by": "Church"}],
- "cursor": 7, "more": false}
-```
-
-**Push:** `POST <server>/api/songs/sync`
-
-```json
-{"client": "openlp-songsync", "version": "0.5.0", "protocol": 1, "instance": "Church",
- "songs": [{"uuid": "…", "title": "…", "last_modified": "…", "openlyrics": "<song …>", "base_revision": 7}]}
-```
-
-`instance` is the name of the pushing computer; the server keeps it with each song as `pushed_by`.
-The plugin pushes in batches of at most 200 songs and about 4 MB, so a large library stays under the server's
-10 MB limit on a request; each batch is recorded before the next is sent.
-A song sent as `{"uuid": "…", "deleted": true, "base_revision": 7}` (no lyrics) deletes it: the server marks it
-deleted under a new revision and keeps its last version. Pushing the song again against that revision restores
-it. `GET <server>/api/songs` lists every song with its `deleted` flag, and `GET <server>/api/songs/<uuid>`
-returns a song's last OpenLyrics XML, deleted or not.
-`base_revision` is the server revision the edit is based on (`null` for a song the server has never seen).
-The server replies with one result per song: `created`, `updated` (base revision was current),
-`unchanged` (same content), or `conflict` (the server's copy changed since `base_revision`; nothing stored).
-Every stored change gets a new, increasing revision number.
+The plugin works with any server that implements its protocol. [server/API.md](server/API.md) describes the endpoints,
+the rules for conflicts and deletions, and what a server must do to keep the songs safe. You are free to change the
+[server](server/README.md) in this repository, or to write your own.
 
 ## Notes
 

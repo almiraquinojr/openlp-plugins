@@ -19,6 +19,9 @@ beautifulsoup4
 chardet
 packaging
 pywin32; platform_system=="Windows"
+# For the test of songsync/server/openapi.yaml
+PyYAML
+jsonschema
 pytest
 pytest-qt
 flake8

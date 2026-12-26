@@ -34,6 +34,7 @@ ICONS = {
     'split_slide': 'mdi.format-page-break',
     'text_larger': 'mdi.format-font-size-increase',
     'text_smaller': 'mdi.format-font-size-decrease',
+    'video': 'mdi.movie-outline',
 }
 
 

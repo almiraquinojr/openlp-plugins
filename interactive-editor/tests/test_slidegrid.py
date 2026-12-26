@@ -21,14 +21,16 @@
 """
 Tests for the grid of slides and the tray of backgrounds in the interactive editor.
 """
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 from PyQt5 import QtCore, QtGui, QtTest, QtWidgets
 
-from interactiveeditor.lib.backgrounds import list_media
+from interactiveeditor.lib.backgrounds import IMAGE, VIDEO, list_media
 from interactiveeditor.lib.customeditor import CustomEditorWidget
 from interactiveeditor.lib.interactiveeditor import InteractiveEditorWidget
+from interactiveeditor.lib.library import list_library
 from interactiveeditor.lib.slideeditor import EditorSlide
 from interactiveeditor.lib.slidegrid import AFTER, ALL, ALL_SLIDES, BEFORE, CURRENT_SLIDE, ONLY, SECTION, \
     background_name, render_thumbnail
@@ -93,7 +95,7 @@ def _drag(widget, position, mime_data):
     return event.isAccepted()
 
 
-def _tray_mime(editor, row=0):
+def _tray_mime(editor, row=1):
     tray_list = editor.background_tray.color_list
     return tray_list.mimeData([tray_list.item(row)])
 
@@ -212,7 +214,7 @@ def test_drop_an_image_file(editor, tmp_path):
     mime_data.setUrls([QtCore.QUrl.fromLocalFile(str(_picture(tmp_path / 'Green hill.png')))])
     assert _drag(editor.slide_list.list, _slide_rect(editor, 0).center(), mime_data)
     assert _backgrounds(editor)[0] == 'image:Green hill.png'
-    assert editor.background_tray.media_list.count() == 1 and editor.background_tray.empty_label.isHidden()
+    assert editor.background_tray.media_list.count() == 2 and editor.background_tray.media_list.empty_label.isHidden()
     # Its slide shows it
     image = editor.slide_list.list.thumbnail(0, QtCore.QSize(160, 90)).toImage()
     assert image.pixelColor(150, 85) == QtGui.QColor('#00ff00')
@@ -239,6 +241,7 @@ def test_drop_image_files_in_the_tray(editor, tmp_path):
     mime_data = QtCore.QMimeData()
     mime_data.setUrls([QtCore.QUrl.fromLocalFile(str(_picture(tmp_path / name, color)))
                        for name, color in (('a.png', '#00ff00'), ('b.png', '#ff0000'))])
+    editor.background_tray.set_collapsed(False)
     assert _drag(editor.background_tray.media_list, QtCore.QPoint(20, 20), mime_data)
     assert list_media() == ['image:a.png', 'image:b.png'] and _backgrounds(editor) == [None] * 4
 
@@ -265,6 +268,251 @@ def test_double_click_in_the_tray(editor):
     assert len(set(_backgrounds(editor))) == 1 and _backgrounds(editor)[0]
 
 
+def test_tray_is_collapsed(editor, qtbot):
+    """Only the button to show the backgrounds is there, until it is clicked. It is collapsed each time"""
+    tray = editor.background_tray
+    height = tray.height()
+    assert tray.is_collapsed and tray.pages.isHidden() and not tray.page_button(tray.media_list).isVisible()
+    tray.collapse_button.click()
+    QtWidgets.QApplication.processEvents()
+    assert not tray.is_collapsed and tray.media_list.isVisible() and tray.page_button(tray.media_list).isVisible()
+    # Without empty space under the list
+    qtbot.waitUntil(lambda: tray.height() == height + tray.layout().spacing() + tray.media_list.height())
+    tray.collapse_button.click()
+    assert tray.is_collapsed
+    qtbot.waitUntil(lambda: tray.height() == height)
+    assert not tray.page_switch.isVisible()
+    tray.collapse_button.click()
+    tray.page_button(tray.color_list).click()
+    assert tray.pages.currentWidget() is tray.color_list
+    editor.show_editor()
+    assert tray.is_collapsed
+
+
+@pytest.mark.parametrize('name, dialog, function, chosen, expected', [
+    ('media_list', QtWidgets.QFileDialog, 'getOpenFileNames', None, 'image:a.png'),
+    ('color_list', QtWidgets.QColorDialog, 'getColor', QtGui.QColor('#123456'), 'color:#123456'),
+])
+def test_add_item(editor, tmp_path, name, dialog, function, chosen, expected):
+    """The first item of each page adds one, by mouse and keyboard, and is not a background itself"""
+    tray, tray_list = editor.background_tray, getattr(editor.background_tray, name)
+    chosen = chosen or ([str(_picture(tmp_path / 'a.png'))], '')
+    tray.set_collapsed(False)
+    tray.page_button(tray_list).click()
+    QtWidgets.QApplication.processEvents()
+    with patch.object(dialog, function, return_value=chosen) as mocked:
+        position = tray_list.visualItemRect(tray_list.item(0)).center()
+        QtTest.QTest.mouseClick(tray_list.viewport(), QtCore.Qt.LeftButton, pos=position)
+        QtWidgets.QApplication.processEvents()
+        mocked.assert_called_once()
+        assert tray.selected() == expected and tray_list.item(0).text() == 'Add...'
+        tray_list.setCurrentRow(0)
+        assert tray.selected() is None
+        QtTest.QTest.keyClick(tray_list, QtCore.Qt.Key_Return)
+        QtWidgets.QApplication.processEvents()
+        assert mocked.call_count == 2
+    tray_list.itemDoubleClicked.emit(tray_list.item(0))
+    assert _backgrounds(editor) == [None] * 4
+
+
+def _action(menu, text):
+    return next(action for action in menu.actions() if action.text() == text)
+
+
+def test_remove_from_all_slides(editor):
+    """The menus of a background and of a slide take it off all slides that have it, in one step for undo"""
+    tray_list = editor.background_tray.color_list
+    item, other = tray_list.item(1), tray_list.item(2).data(QtCore.Qt.UserRole)
+    color = item.data(QtCore.Qt.UserRole)
+    assert not _action(editor.create_tray_menu(tray_list, item), 'Remove from Slides').isEnabled()
+    for row, background in enumerate((color, other, color)):
+        editor.set_slide_background(row, ONLY, background)
+    _action(editor.create_tray_menu(tray_list, item), 'Remove from Slides').trigger()
+    assert _backgrounds(editor) == [None, other, None, None]
+    editor.text_edit.undo()
+    assert _backgrounds(editor) == [color, other, color, None]
+    text = 'Remove "{name}" from All Slides'.format(name=background_name(color))
+    _action(editor.create_background_menu(2), text).trigger()
+    assert _backgrounds(editor) == [None, other, None, None]
+    assert text not in [action.text() for action in editor.create_background_menu(2).actions()]
+
+
+def _select(tray_list, *rows):
+    """Click items with Ctrl"""
+    tray_list.clearSelection()
+    for row in rows:
+        QtTest.QTest.mouseClick(tray_list.viewport(), QtCore.Qt.LeftButton, QtCore.Qt.ControlModifier,
+                                tray_list.visualItemRect(tray_list.item(row)).center())
+
+
+def test_remove_several_files(editor, tmp_path):
+    """The files that are selected are removed together, after one question"""
+    tray_list = editor.background_tray.media_list
+    editor.background_tray.set_collapsed(False)
+    editor.add_files([_picture(tmp_path / (name + '.png'), color)
+                      for name, color in (('a', '#ff0000'), ('b', '#00ff00'), ('c', '#0000ff'))])
+    QtWidgets.QApplication.processEvents()
+    for row, name in enumerate('abc'):
+        editor.set_slide_background(row, ONLY, 'image:{name}.png'.format(name=name))
+    _select(tray_list, 1, 3)
+    assert tray_list.all_selected() == ['image:a.png', 'image:c.png'] and tray_list.selected() is None
+    # One that is not selected is on its own
+    menu = editor.create_tray_menu(tray_list, tray_list.item(2))
+    assert 'Use for All Slides' in [action.text() for action in menu.actions()]
+    menu = editor.create_tray_menu(tray_list, tray_list.item(3))
+    assert [action.text() for action in menu.actions() if action.text()] == [
+        'Remove from Slides', 'Delete']
+    _action(menu, 'Remove from Slides').trigger()
+    assert _backgrounds(editor) == [None, 'image:b.png', None, None]
+    with patch.object(QtWidgets.QMessageBox, 'question', return_value=QtWidgets.QMessageBox.Yes) as question:
+        _action(menu, 'Delete').trigger()
+        question.assert_called_once()
+    assert list_media() == ['image:b.png'] and 'a, c' in question.call_args[0][2]
+
+
+def test_remove_several_colors(editor, settings):
+    """Only the user's own colours can be removed. OpenLP's stay when they are selected too"""
+    tray_list = editor.background_tray.color_list
+    editor.background_tray.set_collapsed(False)
+    editor.background_tray.page_button(tray_list).click()
+    editor._set_own_colors(['#111111', '#222222', '#333333'])
+    editor.resize(1800, 600)
+    QtWidgets.QApplication.processEvents()
+    assert not _action(editor.create_tray_menu(tray_list, tray_list.item(1)), 'Delete').isEnabled()
+    count = tray_list.count()
+    _select(tray_list, 1, count - 3, count - 1)
+    _action(editor.create_tray_menu(tray_list, tray_list.item(1)), 'Delete').trigger()
+    assert settings.value('interactive_editor/background colours') == ['#222222'] and tray_list.count() == count - 2
+
+
+def test_drag_with_several_selected(editor):
+    """The one that is dragged is used"""
+    tray_list = editor.background_tray.color_list
+    for row in (1, 2, 3):
+        tray_list.item(row).setSelected(True)
+    tray_list.setCurrentRow(2, QtCore.QItemSelectionModel.NoUpdate)
+    assert _drag(editor.slide_list.list, _slide_rect(editor, 0).center(), tray_list.mimeData(tray_list.selectedItems()))
+    assert _backgrounds(editor)[0] == tray_list.item(2).data(QtCore.Qt.UserRole)
+
+
+# ---- OpenLP's libraries ----------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def libraries(editor, tmp_path):
+    """The Images and Media plugins, with databases of OpenLP's own and files that can and cannot be used"""
+    from openlp.core.db.manager import DBManager
+    from openlp.plugins.images.lib import db as images_db
+    from openlp.plugins.media.lib import db as media_db
+    folder = tmp_path / 'library'
+    folder.mkdir()
+    _picture(folder / 'Hill.png')
+    _picture(folder / 'thumbnail.png', '#ff0000')
+    _picture(folder / 'beach.png', '#0000ff')
+    for name in ('Sea.mp4', 'Song.mp3'):
+        (folder / name).write_bytes(b'video')
+    plugins = {}
+    for name, database, paths in (
+            ('images', images_db, [folder / 'Hill.png', folder / 'gone.png', folder / 'beach.png']),
+            ('media', media_db, [folder / 'Sea.mp4', folder / 'Song.mp3', 'devicestream:x&&y&&z&&'])):
+        (tmp_path / 'data' / name).mkdir(exist_ok=True)
+        plugin = plugins[name] = MagicMock(manager=DBManager(name, database.init_schema))
+        plugin.media_item.item_class = database.Item
+        plugin.media_item.generate_thumbnail_path = \
+            lambda item: folder / ('thumbnail.png' if item.name == 'Hill.png' else 'none.png')
+        for path in paths:
+            assert plugin.manager.save_object(database.Item(name=Path(path).name, file_path=str(path)))
+    Registry().register('image_plugin', plugins['images'])
+    Registry().register('media_plugin', plugins['media'])
+    editor.show_tray()
+    yield plugins
+    for plugin in plugins.values():
+        plugin.manager.session.close()
+
+
+def _open_library(editor, kind):
+    tray_list = editor.background_tray.library_lists[kind]
+    editor.background_tray.set_collapsed(False)
+    editor.background_tray.page_button(tray_list).click()
+    QtWidgets.QApplication.processEvents()
+    return tray_list
+
+
+def _names(tray_list):
+    return [tray_list.item(row).text() for row in range(tray_list.count())]
+
+
+def test_libraries(editor, libraries):
+    """What is in OpenLP's libraries is there to choose from, except what is gone or is no picture"""
+    images = _open_library(editor, IMAGE)
+    assert _names(images) == ['beach', 'Hill']
+    # The small picture that OpenLP has is used, or else the image
+    colors = []
+    for row in range(2):
+        images.make_picture(images.item(row))
+        colors.append(images.item(row).icon().pixmap(80, 45).toImage().pixelColor(40, 20).name())
+    assert colors == ['#0000ff', '#ff0000']
+    assert _names(_open_library(editor, VIDEO)) == ['▶ Sea'] and list_media() == []
+
+
+def test_library_is_only_there_with_its_plugin(editor, libraries):
+    tray = editor.background_tray
+    _open_library(editor, IMAGE)
+    libraries['images'].is_active.return_value = False
+    editor.show_tray()
+    assert tray.page_button(tray.library_lists[IMAGE]).isHidden() and tray.pages.currentWidget() is tray.media_list
+    assert not tray.page_button(tray.library_lists[VIDEO]).isHidden()
+
+
+@pytest.mark.parametrize('use', ['drop', 'lyrics', 'double-click', 'menu'])
+def test_use_from_the_library(editor, libraries, use):
+    """A file in a library is copied to the user's backgrounds when it is used, and the page stays the same"""
+    images = _open_library(editor, IMAGE)
+    if use == 'drop':
+        assert _drag(editor.slide_list.list, _slide_rect(editor, 0).center(), images.mimeData([images.item(1)]))
+    elif use == 'lyrics':
+        text_edit = editor.text_edit
+        position = text_edit.cursorRect(text_edit.document().find('One')).center()
+        assert _drag(text_edit, position, images.mimeData([images.item(1)]))
+    elif use == 'double-click':
+        images.itemDoubleClicked.emit(images.item(1))
+    else:
+        images.setCurrentRow(1)
+        menu = editor.create_background_menu(0)
+        next(action for action in menu.actions() if action.text() == 'This slide only').trigger()
+    green = 'image:Hill.png'
+    assert _backgrounds(editor) == ([green] * 4 if use == 'double-click' else [green, None, None, None])
+    assert list_media() == [green] and editor.background_tray.media_list.count() == 2
+    assert editor.background_tray.pages.currentWidget() is images
+
+
+def test_remove_a_library_file_from_all_slides(editor, libraries, tmp_path):
+    """Slides have the copy of a file in the library, which can have another name"""
+    images = _open_library(editor, IMAGE)
+    editor.add_files([_picture(tmp_path / 'Hill.png', '#123456')])
+    editor.set_slide_background(1, ONLY, 'image:Hill.png')
+    editor.set_slide_background(0, ONLY, images.item(1).data(QtCore.Qt.UserRole))
+    assert _backgrounds(editor)[:2] == ['image:Hill (2).png', 'image:Hill.png']
+    _action(editor.create_tray_menu(images, images.item(1)), 'Remove from Slides').trigger()
+    assert _backgrounds(editor) == [None, 'image:Hill.png', None, None]
+    assert not _action(editor.create_tray_menu(images, images.item(0)), 'Remove from Slides').isEnabled()
+
+
+def test_library_video(editor, libraries, qtbot):
+    """One that cannot be played is not used. One that was used before has a picture"""
+    videos = _open_library(editor, VIDEO)
+    with patch('interactiveeditor.lib.slidegrid.make_stills', return_value=False), \
+            patch('interactiveeditor.lib.slideeditor.critical_error_message_box') as message:
+        videos.itemDoubleClicked.emit(videos.item(0))
+        qtbot.waitUntil(lambda: message.called)
+    assert _backgrounds(editor) == [None] * 4 and list_library(VIDEO)[0].picture is None
+
+    def make_stills(source, first, still):
+        return bool(_picture(first) and _picture(still))
+    with patch('interactiveeditor.lib.slidegrid.make_stills', make_stills):
+        videos.itemDoubleClicked.emit(videos.item(0))
+    assert _backgrounds(editor) == ['video:Sea.mp4'] * 4 and list_library(VIDEO)[0].picture.is_file()
+
+
 def test_own_colors(editor, settings):
     """A colour the user chose stays in the tray"""
     count = editor.background_tray.color_list.count()
@@ -281,7 +529,7 @@ def test_delete_file(editor, tmp_path):
     editor.set_slide_background(0, ONLY, background)
     for answer, images in ((QtWidgets.QMessageBox.No, [background]), (QtWidgets.QMessageBox.Yes, [])):
         with patch.object(QtWidgets.QMessageBox, 'question', return_value=answer):
-            editor.delete_file(background)
+            editor.delete_files([background])
         assert list_media() == images
     image = editor.slide_list.list.thumbnail(0, QtCore.QSize(160, 90)).toImage()
     assert image.pixelColor(150, 85) == QtGui.QColor('#000000')

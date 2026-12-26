@@ -38,13 +38,18 @@ from openlp.core.lib.formattingtags import FormattingTags
 from openlp.core.lib.ui import critical_error_message_box
 from openlp.core.widgets.edits import SpellTextEdit
 
-from .backgrounds import BackgroundStore, Part, color_background, list_media, remove_media
+from .backgrounds import BackgroundStore, Part, color_background, find_media, list_media, \
+    remove_media
+from .library import library_path
 from .lyricsformatting import applied_tags, insert_tagged_text, tags_of, toggle_tag
 from .slidegrid import AFTER, ALL, BEFORE, COLORS, ONLY, SECTION, BackgroundTray, SlideGrid, add_file, \
     background_name, has_background, media_filter, take_background
 from .slidehighlighter import OPTIONAL_SPLIT, SlideHighlighter
 
 log = logging.getLogger(__name__)
+
+# How many names a message lists
+MOST_NAMES = 10
 
 PREVIEW_DEBOUNCE_MS = 300
 # Paging the slides renders every slide, so it waits a little longer after typing stops than the Preview panel does
@@ -136,6 +141,14 @@ def page_part(label, part, paginate):
     return [EditorSlide(label, sorted(number for number, _line in shown + left_out),
                         '\n'.join(line for _number, line in shown), overflows, lines[0][0])
             for shown, left_out in paged]
+
+
+def _names_text(backgrounds):
+    """
+    The names of some backgrounds, for a message.
+    """
+    names = [background_name(background) for background in backgrounds]
+    return ', '.join(names[:MOST_NAMES]) + (', ...' if len(names) > MOST_NAMES else '')
 
 
 class SlideTextEdit(SpellTextEdit):
@@ -471,7 +484,10 @@ class SlideEditorWidget(QtWidgets.QWidget):
             lambda view: Registry().get('settings').setValue('interactive_editor/slide view', view))
         slides_layout.addWidget(self.slide_list, 1)
         self.background_tray = BackgroundTray(self.slides_container)
-        self.background_tray.add_button.clicked.connect(self._on_add_clicked)
+        # (Queued, as adding one fills the list again, which has to be done with the click first)
+        self.background_tray.media_list.addClicked.connect(self.choose_file, QtCore.Qt.ConnectionType.QueuedConnection)
+        self.background_tray.color_list.addClicked.connect(self.choose_color,
+                                                           QtCore.Qt.ConnectionType.QueuedConnection)
         self.background_tray.media_list.filesDropped.connect(self.add_files)
         for tray_list in self.background_tray.lists():
             tray_list.itemDoubleClicked.connect(self._on_tray_double_clicked)
@@ -648,6 +664,7 @@ class SlideEditorWidget(QtWidgets.QWidget):
         Called when the editor is shown with other text: page its slides at once, and show the backgrounds there are.
         """
         self.show_tray()
+        self.background_tray.set_collapsed(True)
         self.slide_list.set_view(Registry().get('settings').value('interactive_editor/slide view'))
         QtCore.QTimer.singleShot(0, self.refresh_slides)
 
@@ -782,12 +799,41 @@ class SlideEditorWidget(QtWidgets.QWidget):
         """
         if not 0 <= row < len(self._slides):
             return
+        if background:
+            background = self._take_from_library(background)
+            if not background:
+                return
         parts = self._part_slides()
         # When the text was changed a moment ago the grid may be behind, so look for the nearest
         index = min(range(len(parts)), key=lambda number: abs(parts[number].part - self._slides[row].part),
                     default=None)
         if index is not None:
             self._apply_background(self._parts_in(parts, index, scope), background)
+
+    def _parts_with(self, backgrounds):
+        """
+        The parts that have one of some backgrounds. One in OpenLP's library is on slides as the copy made when it was
+        used.
+        """
+        parts = [part for part in self._part_slides() if self._background_at(part.part)]
+        if not parts:
+            return []
+        on_slides = set()
+        for background in backgrounds:
+            path = library_path(background)
+            try:
+                on_slides.add(find_media(path) if path else background)
+            except OSError:
+                log.exception('Could not read %s', path)
+        return [part for part in parts if self._background_at(part.part) in on_slides]
+
+    def remove_from_slides(self, backgrounds):
+        """
+        Give all slides that have one of some backgrounds that of the theme.
+        """
+        parts = self._parts_with(backgrounds)
+        if parts:
+            self._apply_background(parts, None)
 
     def _parts_at_line(self, block_number):
         """
@@ -803,7 +849,8 @@ class SlideEditorWidget(QtWidgets.QWidget):
 
     def drop_on_line(self, block_number, background):
         parts = self._parts_at_line(block_number)
-        if parts:
+        background = self._take_from_library(background) if parts else None
+        if background:
             self._apply_background(parts, background)
             self.show_tray()
 
@@ -845,7 +892,12 @@ class SlideEditorWidget(QtWidgets.QWidget):
         menu.addSeparator()
         remove = menu.addAction(translate('InteractiveEditorPlugin', "Use the Theme's Background"),
                                 lambda: self.set_slide_background(row, ONLY, None))
-        remove.setEnabled(self._background_at(slide.part) is not None)
+        background = self._background_at(slide.part)
+        remove.setEnabled(background is not None)
+        if background:
+            menu.addAction(translate('InteractiveEditorPlugin', 'Remove "{background}" from All Slides').format(
+                background=background_name(background).replace('&', '&&')),
+                lambda: self.remove_from_slides([background]))
         remove_all = menu.addAction(translate('InteractiveEditorPlugin', "Use the Theme's Background for All Slides"),
                                     lambda: self.set_slide_background(row, ALL, None))
         remove_all.setEnabled(any(part.background for part in self.get_parts()))
@@ -896,9 +948,30 @@ class SlideEditorWidget(QtWidgets.QWidget):
         if background:
             self.background_tray.select(background)
         if failed:
-            critical_error_message_box(message=translate(
-                'InteractiveEditorPlugin', 'This file could not be used:\n{path}').format(path='\n'.join(failed)))
+            self._show_unusable('\n'.join(failed))
         return background
+
+    @staticmethod
+    def _show_unusable(paths):
+        critical_error_message_box(message=translate(
+            'InteractiveEditorPlugin', 'This file could not be used:\n{path}').format(path=paths))
+
+    def _take_from_library(self, background):
+        """
+        Add a file in one of OpenLP's libraries to the tray, now that it is used. Other backgrounds are there already.
+
+        :return: The background to use, or None when it cannot be
+        """
+        path = library_path(background)
+        if not path:
+            return background
+        added = add_file(path)
+        if added:
+            self.show_tray()
+        else:
+            # Later, as it may be a drop, which has to end first
+            QtCore.QTimer.singleShot(0, lambda: self._show_unusable(path))
+        return added
 
     def choose_file(self):
         """
@@ -926,53 +999,75 @@ class SlideEditorWidget(QtWidgets.QWidget):
         self.background_tray.select(background)
         return background
 
-    def _on_add_clicked(self):
-        if self.background_tray.pages.currentIndex() == 0:
-            self.choose_file()
-        else:
-            self.choose_color()
-
     def _on_tray_double_clicked(self, item):
-        if self._slides:
-            self.set_slide_background(0, ALL, item.data(QtCore.Qt.ItemDataRole.UserRole))
+        background = item.data(QtCore.Qt.ItemDataRole.UserRole)
+        # (The item to add one has none)
+        if self._slides and background:
+            self.set_slide_background(0, ALL, background)
+
+    def create_tray_menu(self, tray_list, item):
+        """
+        The menu of a background in the tray, or of all that are selected when it is one of them.
+        """
+        background = item.data(QtCore.Qt.ItemDataRole.UserRole)
+        backgrounds = tray_list.all_selected() if item.isSelected() else [background]
+        menu = QtWidgets.QMenu(self)
+        if len(backgrounds) == 1:
+            menu.addAction(translate('InteractiveEditorPlugin', 'Use for All Slides'),
+                           lambda: self._on_tray_double_clicked(item))
+        remove = menu.addAction(translate('InteractiveEditorPlugin', 'Remove from Slides'),
+                                lambda: self.remove_from_slides(backgrounds))
+        remove.setEnabled(bool(self._parts_with(backgrounds)))
+        # (What is in OpenLP's libraries is not for this editor to remove)
+        if tray_list is self.background_tray.media_list:
+            menu.addAction(translate('InteractiveEditorPlugin', 'Delete'),
+                           lambda: self.delete_files(backgrounds))
+        elif tray_list is self.background_tray.color_list:
+            # Only the user's own: the others are always there
+            kept = [color for color in self._own_colors() if color_background(QtGui.QColor(color)) not in backgrounds]
+            remove = menu.addAction(translate('InteractiveEditorPlugin', 'Delete'),
+                                    lambda: self._set_own_colors(kept))
+            remove.setEnabled(len(kept) < len(self._own_colors()))
+        return menu
 
     def _on_tray_menu(self, tray_list, position):
         item = tray_list.itemAt(position)
-        if not item:
+        # (The item to add one has no background)
+        if not item or not item.data(QtCore.Qt.ItemDataRole.UserRole):
             return
-        background = item.data(QtCore.Qt.ItemDataRole.UserRole)
-        is_own_color = background in [color_background(QtGui.QColor(color)) for color in self._own_colors()]
-        menu = QtWidgets.QMenu(self)
-        menu.addAction(translate('InteractiveEditorPlugin', 'Use for All Slides'),
-                       lambda: self._on_tray_double_clicked(item))
-        if tray_list is self.background_tray.media_list:
-            menu.addAction(translate('InteractiveEditorPlugin', 'Remove...'), lambda: self.delete_file(background))
-        elif is_own_color:
-            menu.addAction(translate('InteractiveEditorPlugin', 'Remove'), lambda: self._set_own_colors(
-                [color for color in self._own_colors() if color_background(QtGui.QColor(color)) != background]))
+        menu = self.create_tray_menu(tray_list, item)
         menu.exec(tray_list.viewport().mapToGlobal(position))
         menu.deleteLater()
 
-    def delete_file(self, background):
+    def delete_files(self, backgrounds):
         """
-        Remove an image or video from the tray, once the user agrees: slides that have it get the theme's background.
+        Remove images and videos from the tray, once the user agrees: slides that have them get the theme's background.
         """
-        uses = BackgroundStore().count_uses(background)
-        question = translate('InteractiveEditorPlugin', 'Remove "{name}" from the backgrounds?').format(
-            name=background_name(background))
+        uses = BackgroundStore().count_uses(*backgrounds)
+        if len(backgrounds) == 1:
+            question = translate('InteractiveEditorPlugin', 'Delete "{name}" from the backgrounds?').format(
+                name=background_name(backgrounds[0]))
+        else:
+            question = translate('InteractiveEditorPlugin', 'Delete these {count} files from the backgrounds?').format(
+                count=len(backgrounds)) + '\n\n' + _names_text(backgrounds)
         if uses:
             question += '\n\n' + translate(
-                'InteractiveEditorPlugin', "Songs or custom slides that have it: {count}. They will show their theme's "
-                'background instead.').format(count=uses)
+                'InteractiveEditorPlugin', 'Songs or custom slides that use this: {count}. They will show the '
+                "background of their theme instead.").format(count=uses)
         buttons = QtWidgets.QMessageBox.StandardButton
-        if QtWidgets.QMessageBox.question(self, translate('InteractiveEditorPlugin', 'Remove Background'), question,
+        if QtWidgets.QMessageBox.question(self, translate('InteractiveEditorPlugin', 'Delete Background'), question,
                                           buttons.Yes | buttons.No, buttons.No) != buttons.Yes:
             return
-        try:
-            remove_media(background)
-        except OSError:
-            log.exception('Could not remove %s', background)
+        failed = []
+        for background in backgrounds:
+            try:
+                remove_media(background)
+            except OSError:
+                log.exception('Could not remove %s', background)
+                failed.append(background)
+        if failed:
             critical_error_message_box(message=translate(
-                'InteractiveEditorPlugin', 'It could not be removed. It may be on the screen now.'))
+                'InteractiveEditorPlugin', 'This could not be deleted. It may be on the screen now.') +
+                '\n\n' + _names_text(failed))
         self.show_tray()
         self.slide_list.forget_thumbnails()

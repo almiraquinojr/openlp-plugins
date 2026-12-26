@@ -32,8 +32,8 @@ from openlp.core.common.i18n import translate
 from openlp.plugins.songs.lib import VerseType
 
 from .icons import editor_icon
-from .lyricsformatting import TAG_TOKEN, insert_tagged_text, tagged_text
-from .slideeditor import FORCED, OPTIONAL, SlideEditorWidget, SlideSplit, SlideTextEdit, page_part
+from .lyricsformatting import TAG_TOKEN, insert_tagged_text, tagged_text, uppercase_song
+from .slideeditor import BACKGROUND_PROPERTY, FORCED, OPTIONAL, SlideEditorWidget, SlideSplit, SlideTextEdit, page_part
 from .slidehighlighter import OPTIONAL_SPLIT
 from .versehighlighter import VerseTagHighlighter
 from .verselabels import TAG_COLORS, from_visual_tag, to_visual_tag
@@ -348,6 +348,7 @@ class InteractiveEditorWidget(SlideEditorWidget):
     """
     text_edit_class = LyricsTextEdit
     highlighter_class = VerseTagHighlighter
+    has_sections = True
 
     def get_content(self):
         return self.get_verses()
@@ -357,6 +358,26 @@ class InteractiveEditorWidget(SlideEditorWidget):
 
     def slide_at(self, block_number):
         return slide_at_block(self._slides, find_sections(self.text_edit.document()), block_number)
+
+    def as_shown(self, text):
+        """
+        In capitals when "Apply UPPERCASE globally to all songs" is on in OpenLP's settings. This is also for the
+        paging, so that the slides are split where OpenLP splits them.
+        """
+        return uppercase_song(text)
+
+    def _parts_at_line(self, block_number):
+        """
+        On a label it is all parts of its section.
+        """
+        section = next((section for section in find_sections(self.text_edit.document())
+                        if section.label_block == block_number), None)
+        if not section:
+            return super()._parts_at_line(block_number)
+        return [part for part in self._part_slides() if section.label_block < part.part <= section.last_block]
+
+    def _section_name(self, label):
+        return to_visual_tag(label[0], label[1:]).strip('[]')
 
     def create_section_menu(self, parent):
         """
@@ -583,4 +604,12 @@ class InteractiveEditorWidget(SlideEditorWidget):
         self.text_edit.setTextCursor(cursor)
         if not cursor.block().text():
             self.text_edit.setCurrentCharFormat(plain)
+            # A new section starts without the background of the one above it
+            block_format = cursor.blockFormat()
+            if block_format.hasProperty(BACKGROUND_PROPERTY):
+                block_format.clearProperty(BACKGROUND_PROPERTY)
+                # One undo takes it back together with the section
+                cursor.joinPreviousEditBlock()
+                cursor.setBlockFormat(block_format)
+                cursor.endEditBlock()
         self.text_edit.setFocus()

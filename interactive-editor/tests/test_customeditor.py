@@ -21,7 +21,6 @@
 """
 Tests for the interactive editor of custom slides.
 """
-from unittest.mock import MagicMock
 
 import pytest
 from PyQt5 import QtCore, QtGui
@@ -216,17 +215,3 @@ def test_rules_are_painted(editor):
     editor.text_edit.setPlainText('[===]\nOne\n[---]\ntwo\n[===]\n[===]')
     editor.resize(600, 300)
     assert not QtGui.QPixmap(editor.text_edit.grab()).isNull()
-
-
-def test_preview_shows_the_slide_of_the_cursor(editor):
-    """The display looks up a slide by its name before its position, so the names have to be the positions"""
-    display = editor._preview_display = MagicMock()
-    editor._is_preview_ready = True
-    editor.set_slides(['One', 'Two', 'Three'])
-    editor.refresh_slides()
-    names = [slide['verse'] for slide in display.load_verses.call_args[0][0]]
-    for index in range(3):
-        editor._on_slide_clicked(index)
-        editor._update_preview()
-        shown = display.go_to_slide.call_args[0][0]
-        assert names.index(str(shown)) == index

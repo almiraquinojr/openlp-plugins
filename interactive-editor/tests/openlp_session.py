@@ -28,6 +28,7 @@ installed OpenLP's. OpenLP must not be running. Windows show up on the screen wh
 The screenshots are kept when SESSION_SCREENSHOTS names a folder.
 """
 import faulthandler
+import importlib
 import os
 import shutil
 import subprocess
@@ -40,7 +41,7 @@ from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[1]
 REPO = PROJECT.parent
-TIME_LIMIT = 75
+TIME_LIMIT = 85
 SANDBOX = os.environ.get('SESSION_SANDBOX')
 SETTINGS = """[core]
 application%20version=3.1.7
@@ -53,6 +54,21 @@ status=1
 status=1
 [api]
 update%20check=false
+"""
+# The background of the slide on a display's page that is on top of the theme's; empty when there is none
+SHOWN_BACKGROUND = """
+(function () {
+  var slide = document.querySelector(".backgrounds > .present > .slide-background.present");
+  var style = getComputedStyle(slide), content = getComputedStyle(slide.querySelector(".slide-background-content"));
+  if (style.visibility !== "visible" || style.opacity !== "1") {
+    return "hidden";
+  }
+  var image = [style, content].map(function (s) { return s.backgroundImage; }).find(function (i) {
+    return i !== "none"; });
+  var color = [style, content].map(function (s) { return s.backgroundColor; }).find(function (c) {
+    return c !== "rgba(0, 0, 0, 0)"; });
+  return image || color || "";
+})()
 """
 results = []
 
@@ -172,7 +188,7 @@ def run():
         form.grab().save(SANDBOX + '/classic.png')
         form.interactive_mode_button.click()
         check(form.is_interactive and form.editor_toolbar.isVisible(), 'interactive mode is on, with its tools')
-        check(until(lambda: editor._is_preview_ready), 'the slide preview is ready')
+        check(until(lambda: editor.slide_list.list.count() == 3), 'the slides are in the grid')
         pump(1)
         edit_line('UNSAVED line')
         check(until(lambda: any('UNSAVED' in text for text in shown())), 'the Preview panel follows the edit')
@@ -185,7 +201,6 @@ def run():
 
     def edit_and_save():
         check(until(lambda: form.is_interactive), 'reopens in interactive mode')
-        check(until(lambda: editor._is_preview_ready), 'the slide preview is ready again')
         edit_line('Saved line')
         pump(.7)
         form.accept()
@@ -216,6 +231,9 @@ def run():
         form.reject()
     edit_from_preview(long_verse)
 
+    run_backgrounds(form, songs, song_id, edit_from_preview)
+    run_uppercase(form, songs, edit_from_preview)
+
     plugin.toggle_status(PluginStatus.Inactive)
 
     def inactive():
@@ -224,6 +242,157 @@ def run():
               "with the plugin inactive the form is OpenLP's own")
         form.reject()
     edit_from_preview(inactive)
+
+
+def run_backgrounds(form, songs, song_id, edit_from_preview):
+    """Backgrounds of single slides, from the editor to Preview, Live and a service file, with what the page draws."""
+    from PyQt5 import QtCore, QtGui
+    from openlp.core.common.registry import Registry
+    editor = form.interactive_editor
+    # The name of the plugin's package depends on how OpenLP loads it
+    package = type(editor).__module__.rpartition('.')[0]
+    backgrounds = importlib.import_module(package + '.backgrounds')
+    preview, live = Registry().get('preview_controller'), Registry().get('live_controller')
+    service_manager = Registry().get('service_manager')
+    picture = QtGui.QImage(1600, 900, QtGui.QImage.Format_RGB32)
+    picture.fill(QtGui.QColor('#1f4a35'))
+    # Hills in the evening, with one colour in the corner that is checked
+    painter = QtGui.QPainter(picture)
+    sky = QtGui.QLinearGradient(0, 0, 0, 700)
+    sky.setColorAt(0, QtGui.QColor('#27496d'))
+    sky.setColorAt(1, QtGui.QColor('#d98e5f'))
+    painter.fillRect(0, 0, 1600, 700, sky)
+    painter.setPen(QtCore.Qt.PenStyle.NoPen)
+    painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+    for color, x, y in (('#4d6b57', 700, 380), ('#33604a', -500, 480), ('#1f4a35', 300, 600)):
+        painter.setBrush(QtGui.QColor(color))
+        painter.drawEllipse(x, y, 1900, 900)
+    painter.end()
+    picture.save(SANDBOX + "/It's green.png")
+
+    def corner(display):
+        """The colour of the display's page near its bottom right corner, where there is no text"""
+        image = display.grab().toImage()
+        return image.pixelColor(image.width() * 39 // 40, image.height() * 39 // 40).name()
+
+    def colors(controller, count, display=None):
+        found = []
+        for row in range(count):
+            controller.preview_widget.change_slide(row)
+            controller.slide_selected()
+            pump(.4)
+            found.append(corner(display or controller.preview_display))
+        return found
+
+    # The pictures in the grid are drawn by the plugin, so this has all that should look like on OpenLP's page
+    from openlp.core.lib.theme import Theme
+    theme, theme_manager = Theme(), Registry().get('theme_manager')
+    for name, value in (('theme_name', 'Session'), ('font_main_size', 100), ('display_horizontal_align', 2),
+                        ('display_vertical_align', 1), ('font_main_outline', True), ('font_main_outline_size', 2),
+                        ('font_main_outline_color', '#000000'), ('font_main_shadow', True),
+                        ('font_main_shadow_size', 5), ('font_main_shadow_color', '#303030')):
+        setattr(theme, name, value)
+    theme_manager._theme_list['Session'] = theme
+    theme_manager.global_theme = 'Session'
+
+    def edit():
+        until(lambda: form.is_interactive)
+        editor.text_edit.setPlainText(
+            '[Verse 1]\nAmazing grace\nhow sweet the sound\n\nthat saved a wretch\nlike me\n\n'
+            '[Chorus 1]\nPraise God\npraise God\n\n[Verse 2]\nI once was lost\nbut now am found')
+        check(until(lambda: len(editor._slides) == 4), 'the song has four slides')
+        green = editor.add_files([SANDBOX + "/It's green.png"])
+        check(green == "image:It's green.png" and editor.background_tray.selected() == green, 'an image is added')
+        editor.set_slide_background(1, 'only', green)
+        editor.set_slide_background(2, 'section', 'color:#1d3f66')
+        check(until(lambda: colors(preview, 4) == ['#000000', '#1f4a35', '#1d3f66', '#000000'], 1),
+              'the Preview panel shows them before they are saved')
+        form.verse_order_edit.setText('V1 C1 V2 C1')
+        pump(.7)
+        # The size of the pictures in the README
+        form.resize(1100, 760)
+        pump(.5)
+        form.grab().save(SANDBOX + '/backgrounds.png')
+        editor.slide_list.list.thumbnail(1, preview.preview_display.size()).save(SANDBOX + '/slide-drawn.png')
+        editor._on_slide_clicked(1)
+        pump(1)
+        preview.preview_display.grab().save(SANDBOX + '/slide-page.png')
+        editor.set_slide_background(3, 'after', 'color:#5e2226')
+        editor.text_edit.undo()
+        check([part.background for part in editor.get_parts()] == [None, green, 'color:#1d3f66', None], 'undo works')
+        form.accept()
+    edit_from_preview(edit)
+    expected = ['#000000', '#1f4a35', '#1d3f66', '#000000', '#1d3f66']
+    check(colors(preview, 5) == expected, 'the saved song has them in Preview, in the verse order')
+    live.add_service_item(preview.service_item)
+    pump(1)
+    check(colors(live, 5) == expected, 'and in the Live panel')
+    live.preview_display.grab().save(SANDBOX + '/live.png')
+    if live.displays:
+        # With one screen OpenLP keeps this window hidden, and what is hidden is not drawn: ask the page instead
+        in_page = []
+        for row in range(5):
+            live.preview_widget.change_slide(row)
+            live.slide_selected()
+            pump(.3)
+            in_page.append(live.displays[0]._run_javascript(SHOWN_BACKGROUND, is_sync=True))
+        check([bool(shown) for shown in in_page] == [False, True, True, False, True] and
+              'green.png' in in_page[1] and in_page[2] == in_page[4] == 'rgb(29, 63, 102)', 'and on the display')
+    live.theme_screen.trigger()
+    pump(.5)
+    service_manager.new_file()
+    songs.media_item.list_view.setCurrentRow(0)
+    songs.media_item.on_add_click()
+    pump(.4)
+    from pathlib import Path
+    service_manager.set_file_name(Path(SANDBOX, 'service.osz'))
+    service_manager.save_file()
+    service_manager.load_file(Path(SANDBOX, 'service.osz'))
+    pump(.5)
+    item = service_manager.service_items[0]['service_item']
+    check([slide.get('background') for slide in item.rendered_slides] ==
+          [None, "image:It's green.png", 'color:#1d3f66', None, 'color:#1d3f66'], 'a service file has them')
+
+    def reopen():
+        until(lambda: form.is_interactive)
+        check([bool(part.background) for part in editor.get_parts()] == [False, True, True, False],
+              'they are there when the song is edited again')
+        form.reject()
+    songs.media_item.on_preview_click()
+    pump(.4)
+    edit_from_preview(reopen)
+    check(backgrounds.media_folder().is_relative_to(SANDBOX) and backgrounds.BackgroundStore().path.is_file(),
+          'all in the data folder')
+
+
+def run_uppercase(form, songs, edit_from_preview):
+    """The slides are the same as OpenLP's, also with its setting for capitals"""
+    from openlp.core.common.registry import Registry
+    editor = form.interactive_editor
+    preview, settings = Registry().get('preview_controller'), Registry().get('settings')
+    # Each of these fits on one line, but not in capitals
+    lines = ['through many dangers here'] * 9
+
+    def edit():
+        until(lambda: form.is_interactive)
+        editor.text_edit.setPlainText('[Verse 1]\n' + '\n'.join(lines) + '\n\n[Verse 2]\nThe end')
+        check(until(lambda: len(editor._slides) >= 2 and preview.service_item.display_slides[-1]['text'] == 'The end'),
+              'the long verse is in the editor and in Preview')
+        pump(.7)
+        shown = [slide['text'] for slide in preview.service_item.display_slides]
+        check([slide.text for slide in editor._slides] == shown, 'with the same slides ({})'.format(len(shown)))
+        if settings.value('songs/uppercase songs'):
+            editor.slide_list.view_buttons['current'].click()
+            pump(.5)
+            form.grab().save(SANDBOX + '/current-slide.png')
+            editor.slide_list.list.thumbnail(0, preview.preview_display.size()).save(SANDBOX + '/upper-drawn.png')
+            preview.preview_display.grab().save(SANDBOX + '/upper-page.png')
+            editor.slide_list.view_buttons['all'].click()
+        form.reject()
+    for is_uppercase in (False, True):
+        settings.setValue('songs/uppercase songs', is_uppercase)
+        edit_from_preview(edit)
+    settings.setValue('songs/uppercase songs', False)
 
 
 def run_custom_slides():
@@ -278,22 +447,23 @@ def run_custom_slides():
         form.grab().save(SANDBOX + '/custom-classic.png')
         form.interactive_mode_button.click()
         check(form.is_interactive and form.editor_toolbar.isVisible(), 'interactive mode is on, with its tools')
-        check(until(lambda: editor._is_preview_ready and len(editor._slides) == 3), 'the slides are in the preview')
+        check(until(lambda: editor.slide_list.list.count() == 3), 'the slides are in the grid')
         check([slide.text for slide in editor._slides] == [texts[0], '', 'Prayer meeting\nTuesday 19:30'],
               'with their empty lines, and the optional split not used')
         pump(1)
+        form.resize(1100, 760)
+        pump(.5)
         form.grab().save(SANDBOX + '/custom-interactive.png')
 
-        def in_preview():
-            return editor._preview_display._run_javascript('Reveal.getCurrentSlide().textContent', is_sync=True)
-        for index, text in ((2, 'Tuesday'), (0, 'Welcome')):
-            editor._on_slide_clicked(index)
-            check(until(lambda: text in (in_preview() or '')), 'slide {} is shown when clicked'.format(index + 1))
+        for index, text in ((2, 'Prayer meeting'), (0, 'Welcome')):
+            editor.slide_list.list.slideClicked.emit(index)
+            check(editor.text_edit.textCursor().block().text() == text and editor.slide_list.list.currentRow() == index,
+                  'clicking slide {} goes to its text'.format(index + 1))
         editor.text_edit.setTextCursor(editor.text_edit.document().find('the service'))
         editor.text_edit.moveCursor(editor.text_edit.textCursor().EndOfBlock)
         editor.insert_slide_split()
         editor.text_edit.insertPlainText('New slide')
-        check(until(lambda: 'New slide' in (in_preview() or '')), 'a new slide is shown while it is typed')
+        check(until(lambda: 'New slide' in [slide.text for slide in editor._slides]), 'a new slide is shown as typed')
         editor.text_edit.document().find('Coffee').insertText('UNSAVED')
         check(until(lambda: any('UNSAVED' in text for text in shown())), 'the Preview panel follows the edit')
         check(saved() == texts and live.service_item is None, 'the database and Live are untouched')

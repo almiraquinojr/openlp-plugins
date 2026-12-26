@@ -47,19 +47,18 @@ def _saved(form):
 
 @pytest.fixture
 def form(settings, state):
-    """The custom slides form, with the plugin active and no real preview display"""
+    """The custom slides form, with the plugin active"""
     main_window = QtWidgets.QMainWindow()
     Registry().register('main_window', main_window)
     Registry().register('theme_manager', MagicMock(get_global_theme=Theme, get_theme_data=lambda name: Theme()))
     Registry().register('interactive_editor_plugin', MagicMock(is_active=MagicMock(return_value=True)))
     settings.extend_default_settings({'interactive_editor/interactive mode': False,
                                       'interactive_editor/custom interactive mode': False,
-                                      'interactive_editor/custom geometry': QtCore.QByteArray(),
+                                      'interactive_editor/custom window': QtCore.QByteArray(),
                                       'interactive_editor/custom split': QtCore.QByteArray(),
                                       'interactive_editor/text size': 150})
     edit_form = InteractiveEditCustomForm(MagicMock(), main_window, MagicMock())
     assert edit_form.has_interactive_mode
-    edit_form.interactive_editor.setup_preview = MagicMock()
     yield edit_form
     edit_form.interactive_editor.cleanup()
     edit_form.close()
@@ -181,3 +180,16 @@ def test_failed_setup_leaves_the_normal_form(settings, state):
     assert not form.has_interactive_mode and form.slide_list_view.isVisible()
     form.accept()
     assert _saved(form) == SLIDES
+
+
+def test_backgrounds_are_saved_with_the_slides(form):
+    _load(form, SLIDES)
+    form.custom_slide.id = 1
+    form.on_mode_toggle()
+    form.interactive_editor.refresh_slides()
+    form.interactive_editor.set_slide_background(1, 'only', 'color:#0000ff')
+    assert form.save_custom()
+    _load(form, SLIDES)
+    form.on_mode_toggle()
+    form.on_mode_toggle()
+    assert [part.background for part in form.interactive_editor.get_parts()] == [None, 'color:#0000ff', None]

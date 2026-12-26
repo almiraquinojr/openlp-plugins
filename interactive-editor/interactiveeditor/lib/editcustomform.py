@@ -29,6 +29,7 @@ from openlp.core.common.i18n import translate
 from openlp.core.common.mixins import RegistryProperties
 from openlp.plugins.custom.forms.editcustomform import EditCustomForm
 
+from .backgrounds import CUSTOM
 from .customeditor import CustomEditorWidget
 from .editorform import InteractiveModeMixin
 from .icons import editor_icon
@@ -52,8 +53,9 @@ class InteractiveEditCustomForm(InteractiveModeMixin, EditCustomForm, RegistryPr
     The editor of custom slides, with a switch between OpenLP's list of slides and the interactive editor.
     """
     mode_setting = 'interactive_editor/custom interactive mode'
-    geometry_setting = 'interactive_editor/custom geometry'
+    geometry_setting = 'interactive_editor/custom window'
     split_setting = 'interactive_editor/custom split'
+    backgrounds_kind = CUSTOM
 
     def __init__(self, media_item, parent, manager):
         super().__init__(media_item, parent, manager)
@@ -71,7 +73,7 @@ class InteractiveEditCustomForm(InteractiveModeMixin, EditCustomForm, RegistryPr
         self._create_mode_switch(
             self, translate('InteractiveEditorPlugin', 'Slide list'),
             translate('InteractiveEditorPlugin', 'Edit the text slide by slide'),
-            translate('InteractiveEditorPlugin', 'Edit the text of all slides with a preview of each slide'))
+            translate('InteractiveEditorPlugin', 'Edit the text of all slides, next to a picture of each'))
         for button in self.mode_button_group.buttons():
             button.setFixedHeight(self.title_edit.sizeHint().height())
         self._create_toolbar()
@@ -99,6 +101,9 @@ class InteractiveEditCustomForm(InteractiveModeMixin, EditCustomForm, RegistryPr
 
     def _slide_texts(self):
         return [self.slide_list_view.item(row).text() for row in range(self.slide_list_view.count())]
+
+    def _list_parts(self):
+        return [('', text) for text in self._slide_texts()]
 
     def _enter_interactive_mode(self):
         """
@@ -130,9 +135,16 @@ class InteractiveEditCustomForm(InteractiveModeMixin, EditCustomForm, RegistryPr
     def _validate(self):
         # Every way of saving starts with this
         if self.is_interactive:
-            self._sync_interactive_to_classic()
+            self._write_to_list()
         return super()._validate()
+
+    def save_custom(self):
+        is_saved = super().save_custom()
+        if is_saved:
+            self._save_backgrounds(self.custom_slide.id, self.custom_slide.title)
+        return is_saved
 
     def load_custom(self, id, preview=False):
         super().load_custom(id, preview)
+        self._load_backgrounds(id, self.custom_slide.title)
         self._link_preview(CustomPreviewLink, preview)

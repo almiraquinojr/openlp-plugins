@@ -43,7 +43,7 @@ from openlp.core.version import get_version
 
 log = logging.getLogger(__name__)
 
-__version__ = '0.3.0'
+__version__ = '0.4.0'
 
 # The 3.1.x releases whose editors this plugin was written for: 3.1.7 and later
 SUPPORTED_SERIES = (3, 1)
@@ -59,14 +59,18 @@ Settings.extend_default_settings({
     # Active from the start: installing it is choosing it, and the editors still open in their classic mode
     'interactive_editor/status': PluginStatus.Active,
     'interactive_editor/interactive mode': False,          # Open the song editor in interactive mode
-    'interactive_editor/geometry': QtCore.QByteArray(),    # The song editor's size in interactive mode
-    # The lyrics/preview split. (Up to 0.2.x it was 'splitter'; renamed so that old splits do not hide the new layout)
+    # The song editor's size in interactive mode. (Up to 0.3.x it was 'geometry'; renamed so that sizes from before the
+    # slides were in a grid do not keep it small)
+    'interactive_editor/window': QtCore.QByteArray(),
+    # The lyrics/slides split. (Up to 0.2.x it was 'splitter'; renamed so that old splits do not hide the new layout)
     'interactive_editor/lyrics split': QtCore.QByteArray(),
     # The same for the editor of custom slides
     'interactive_editor/custom interactive mode': False,
-    'interactive_editor/custom geometry': QtCore.QByteArray(),
+    'interactive_editor/custom window': QtCore.QByteArray(),
     'interactive_editor/custom split': QtCore.QByteArray(),
     'interactive_editor/text size': 150,                  # The text size in both editors, in percent of the form's
+    'interactive_editor/slide view': 'all',               # All slides in a grid ('all'), or the 'current' one large
+    'interactive_editor/background colours': [],          # The user's own colours for the background of slides
 })
 
 
@@ -117,6 +121,12 @@ def install_editors():
         log.warning('The interactive editor does not support OpenLP %s: keeping the normal editors', version)
         return False
     installed = [install_editor(*editor) for editor in EDITORS]
+    if any(installed):
+        try:
+            from .lib.slidebackgrounds import install_slide_backgrounds
+            install_slide_backgrounds()
+        except Exception:
+            log.exception('Could not install the backgrounds of slides: all slides will have that of the theme')
     return any(installed)
 
 
@@ -143,11 +153,22 @@ class InteractiveEditorPlugin(Plugin):
     def check_pre_conditions(self):
         return self.is_installed
 
+    def finalise(self):
+        """
+        Called when the plugin is made inactive and when OpenLP closes.
+        """
+        try:
+            from .lib.slidebackgrounds import stop_videos
+            stop_videos()
+        except Exception:
+            log.exception('Could not stop the videos of slides')
+        super().finalise()
+
     @staticmethod
     def about():
         return translate('InteractiveEditorPlugin', '<strong>Interactive Editor</strong><br />Adds an interactive '
-                         'mode to the editors of songs and custom slides: all text at once, next to a live preview of '
-                         'the slides it makes.')
+                         'mode to the editors of songs and custom slides: all text at once, next to the slides it '
+                         'makes, which can each have a background of their own.')
 
     def set_plugin_text_strings(self):
         """

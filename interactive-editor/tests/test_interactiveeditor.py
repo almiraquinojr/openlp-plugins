@@ -27,8 +27,8 @@ from unittest.mock import MagicMock, patch
 from PyQt5 import QtCore, QtGui, QtTest, QtWidgets
 
 from interactiveeditor.lib.interactiveeditor import find_sections, find_slide_splits, join_section_lines, short_tag
-from interactiveeditor.lib.slideeditor import FORCED, OPTIONAL, EditorSlide, SlideSplit, render_thumbnail, \
-    _slide_numbers_text
+from interactiveeditor.lib.slideeditor import FORCED, OPTIONAL, EditorSlide, SlideSplit
+from interactiveeditor.lib.slidegrid import _slide_numbers_text, render_thumbnail
 from interactiveeditor.lib.verselabels import TAG_COLORS, from_visual_tag, to_visual_tag
 from openlp.core.lib.theme import Theme
 from openlp.plugins.songs.lib import VerseType
@@ -192,51 +192,20 @@ class TestInteractiveEditorWidget:
         assert len(result) == 1
         assert result[0] == ('v1', 'Hello world')
 
-    def test_set_theme_synchronous(self, editor):
-        """Test that set_theme calls the display's set_theme with is_sync=True and updates preview"""
-        # Mock theme manager and registry
-        mock_theme_manager = MagicMock()
-        mock_theme_manager.get_theme_data.return_value = 'theme_data'
+    def test_set_theme(self, editor, registry):
+        """Test that the slides are shown with a new theme at once"""
+        # GIVEN: A slide
+        theme = _theme()
+        registry.register('theme_manager', MagicMock(get_theme_data=MagicMock(return_value=theme)))
+        editor.text_edit.setPlainText('[Verse 1]\nHello world')
+        editor.refresh_slides()
 
-        # Mock the preview display
-        mock_display = MagicMock()
-        editor._preview_display = mock_display
-        editor._is_preview_ready = True
+        # WHEN: The theme is changed
+        editor.set_theme('My Theme')
 
-        with patch('interactiveeditor.lib.slideeditor.Registry') as mocked_registry, \
-             patch.object(editor, '_update_preview') as mocked_update_preview:
-            mocked_registry.return_value.get.return_value = mock_theme_manager
-
-            # Call set_theme
-            editor.set_theme('My Theme')
-
-            # Verify theme data was fetched
-            mock_theme_manager.get_theme_data.assert_called_once_with('My Theme')
-
-            # Verify display.set_theme was called with is_sync=True
-            mock_display.set_theme.assert_called_once_with('theme_data', is_sync=False)
-
-            # Verify preview was updated
-            mocked_update_preview.assert_called_once()
-
-    def test_on_preview_initialised_synchronous_theme(self, editor):
-        """Test that _on_preview_initialised calls set_theme with is_sync=True"""
-        # Mock the preview display
-        mock_display = MagicMock()
-        editor._preview_display = mock_display
-        editor._current_theme_data = 'theme_data'
-
-        with patch.object(editor, '_update_preview') as mocked_update_preview, \
-             patch.object(editor, '_recalculate_scale'):
-            # Trigger preview initialised
-            editor._on_preview_initialised(True)
-            QtWidgets.QApplication.processEvents()
-
-            # Verify display.set_theme was called with is_sync=True
-            mock_display.set_theme.assert_called_once_with('theme_data', is_sync=False)
-
-            # Verify preview was updated
-            mocked_update_preview.assert_called_once()
+        # THEN: The grid has it
+        registry.get('theme_manager').get_theme_data.assert_called_once_with('My Theme')
+        assert editor.slide_list.list.theme is theme
 
     def _cursor_to(self, editor, text):
         """Put the text cursor a few characters into the first occurrence of ``text``"""
@@ -763,12 +732,7 @@ class TestInteractiveEditorWidget:
     def test_update_preview_emits_signal_with_correct_payload(self, editor):
         """Test that _update_preview emits interactiveDataChanged with correct payload"""
         editor.text_edit.setPlainText('[Verse 1]\nHello world')
-        mock_display = MagicMock()
-        editor._preview_display = mock_display
-        editor._is_preview_ready = True
-        mock_theme = MagicMock()
-        mock_theme.theme_name = 'TestTheme'
-        editor._current_theme_data = mock_theme
+        editor._current_theme_data = _theme()
 
         received = []
 
@@ -783,57 +747,22 @@ class TestInteractiveEditorWidget:
         assert len(verses) == 1
         assert verses[0][0] == 'v1'
         assert 'Hello world' in verses[0][1]
-        assert theme_name == 'TestTheme'
+        assert theme_name == 'My Theme'
         assert slide_index >= 0
 
-    def test_preview_gets_line_breaks_as_html(self, editor):
-        """Test that line breaks within a slide reach the HTML display as <br>, not bare newlines"""
-        # GIVEN: A verse with several lines and a preview display that is ready
-        editor.text_edit.setPlainText('[Verse 1]\nLine one\nLine two\nLine three')
-        mock_display = MagicMock()
-        editor._preview_display = mock_display
-        editor._is_preview_ready = True
-
-        # WHEN: The slides are rebuilt
-        editor.refresh_slides()
-
-        # THEN: The slide text sent to the display has the lines joined with <br>
-        slides = mock_display.load_verses.call_args.args[0]
-        assert slides[0]['text'] == 'Line one<br>Line two<br>Line three'
-
-    def test_new_song_shows_a_blank_slide(self, editor):
-        """Test that a new song opens on a blank slide, not on the slides of the song edited before it"""
+    def test_new_song_shows_no_old_slides(self, editor):
+        """Test that a new song does not open with the slides of the song edited before it"""
         # GIVEN: An editor that was used for another song, and closed
         editor.text_edit.setPlainText('[Verse 1]\nOld song')
         editor.refresh_slides()
         editor.cleanup()
 
-        # WHEN: A new song is opened and the preview is ready before the slides are paged
+        # WHEN: A new song is opened
         editor.set_verses(QtWidgets.QTableWidget(0, 1))
-        mock_display = editor._preview_display = MagicMock()
-        editor._current_theme_data = _theme()
-        editor._show_first_preview()
 
-        # THEN: The preview has the theme and one blank slide, and the slide list is empty
-        blank = [{'verse': '', 'text': '', 'footer': ''}]
-        mock_display.set_theme.assert_called_once_with(editor._current_theme_data, is_sync=False)
-        assert mock_display.load_verses.call_args.args[0] == blank
+        # THEN: There are no slides
         assert editor.slide_list.list.count() == 0
-
-    def test_deleting_all_lyrics_blanks_the_preview(self, editor):
-        """Test that the last slide does not stay in the preview once its lyrics are deleted"""
-        # GIVEN: A preview showing a slide
-        mock_display = editor._preview_display = MagicMock()
-        editor._is_preview_ready = True
-        editor.text_edit.setPlainText('[Verse 1]\nOne')
-        editor.refresh_slides()
-
-        # WHEN: All the lyrics are deleted
-        editor.text_edit.setPlainText('')
-        editor.refresh_slides()
-
-        # THEN: One blank slide replaces it
-        assert mock_display.load_verses.call_args.args[0] == [{'verse': '', 'text': '', 'footer': ''}]
+        assert editor.slide_list.counter_label.text() == ''
 
     @staticmethod
     def _fake_renderer(registry):
@@ -900,16 +829,11 @@ class TestInteractiveEditorWidget:
         assert [slide.text for slide in editor._slides] == ['One\nTwo', 'Three']
         assert received == []
 
-    def test_slide_strip_shows_counter_and_overflow(self, editor, registry):
-        """Test the strip's thumbnails, its 'Slide N of M' counter and the overflow warning"""
+    def test_slide_grid_shows_counter_and_overflow(self, editor, registry):
+        """Test the grid's slides, its 'Slide N of M' counter and the overflow warning"""
         # GIVEN: Slides where the chorus overflows
         self._fake_renderer(registry)
-        editor._current_theme_data = MagicMock(theme_name='My Theme', background_type='solid',
-                                               background_color='#123456',
-                                               font_main_name='Arial', font_main_size=40, font_main_color='#FFFFFF',
-                                               font_main_bold=False, font_main_italics=False,
-                                               font_main_override=False, display_horizontal_align=2,
-                                               display_vertical_align=1)
+        editor._current_theme_data = _theme()
         editor.text_edit.setPlainText('[Verse 1]\nShort\n\n[Chorus 1]\nlong one\nlong two')
 
         # WHEN: The slides are rebuilt with the cursor in the chorus
@@ -932,7 +856,7 @@ class TestInteractiveEditorWidget:
         assert _slide_numbers_text(numbers) == expected
 
     def test_clicking_a_thumbnail_moves_the_cursor(self, editor):
-        """Test that clicking a slide in the strip puts the cursor at the start of that slide"""
+        """Test that clicking a slide in the grid puts the cursor at the start of that slide"""
         # GIVEN: Three slides
         editor.text_edit.setPlainText('[Verse 1]\nOne\n\nTwo\n\n[Chorus 1]\nThree')
         editor.refresh_slides()
@@ -947,9 +871,8 @@ class TestInteractiveEditorWidget:
     def test_render_thumbnail_draws_theme_and_overflow(self, editor):
         """Test that a thumbnail has the theme's background colour and a red border when the slide overflows"""
         # GIVEN: A solid blue theme and an overflowing slide
-        theme = MagicMock(background_type='solid', background_color='#0000FF', font_main_name='Arial',
-                          font_main_size=40, font_main_color='#FFFFFF', font_main_bold=False, font_main_italics=False,
-                          font_main_override=False, display_horizontal_align=2, display_vertical_align=1)
+        theme = _theme()
+        theme.background_type, theme.background_color = 'solid', '#0000ff'
         slide = EditorSlide('v1', [1], 'Hello', True)
 
         # WHEN: The thumbnail is drawn
@@ -962,24 +885,11 @@ class TestInteractiveEditorWidget:
 
     def test_update_preview_skips_if_rendering(self, editor):
         """Test that _update_preview is not re-entrant"""
-        editor._preview_display = MagicMock()
-        editor._is_preview_ready = True
         editor._is_rendering = True
 
         with patch.object(editor, 'current_slide_index') as mock_index:
             editor._update_preview()
             mock_index.assert_not_called()
-
-    def test_cleanup_deregisters_display(self, editor):
-        """Test that cleanup() properly deregisters the preview DisplayWindow"""
-        mock_display = MagicMock()
-        editor._preview_display = mock_display
-
-        editor.cleanup()
-
-        mock_display.deregister_display.assert_called_once()
-        mock_display.close.assert_called_once()
-        assert editor._preview_display is None
 
 
 class TestRenderingOneAtATime:
@@ -993,16 +903,6 @@ class TestRenderingOneAtATime:
         yield widget
         widget.cleanup()
         widget.close()
-
-    def test_first_preview_waits_for_the_page_callback(self, editor):
-        """Nothing is rendered inside the page's own callback, as that would freeze OpenLP"""
-        editor._preview_display = MagicMock()
-        with patch.object(editor, '_update_preview') as mocked_update:
-            editor._on_preview_initialised(True)
-            mocked_update.assert_not_called()
-            QtWidgets.QApplication.processEvents()
-            mocked_update.assert_called_once()
-        assert editor._is_preview_ready
 
     def test_no_paging_while_the_preview_renders(self, editor):
         """Paging asked for while a linked controller renders is put off"""

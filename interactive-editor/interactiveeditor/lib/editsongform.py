@@ -31,6 +31,7 @@ from openlp.core.lib.ui import critical_error_message_box
 from openlp.plugins.songs.forms.editsongform import EditSongForm
 from openlp.plugins.songs.lib import VerseType
 
+from .backgrounds import SONGS, split_verse
 from .editorform import InteractiveModeMixin
 from .icons import editor_icon
 from .interactiveeditor import InteractiveEditorWidget
@@ -57,8 +58,9 @@ class InteractiveEditSongForm(InteractiveModeMixin, EditSongForm):
     The song editor, with a switch that changes the lyrics between OpenLP's verse list and the interactive editor.
     """
     mode_setting = 'interactive_editor/interactive mode'
-    geometry_setting = 'interactive_editor/geometry'
+    geometry_setting = 'interactive_editor/window'
     split_setting = 'interactive_editor/lyrics split'
+    backgrounds_kind = SONGS
 
     def __init__(self, media_item, parent, manager):
         super().__init__(media_item, parent, manager)
@@ -78,7 +80,7 @@ class InteractiveEditSongForm(InteractiveModeMixin, EditSongForm):
         self._create_mode_switch(
             self.song_tab_widget, translate('InteractiveEditorPlugin', 'Verse list'),
             translate('InteractiveEditorPlugin', 'Edit the lyrics verse by verse'),
-            translate('InteractiveEditorPlugin', 'Edit all lyrics as text with a preview of each slide'))
+            translate('InteractiveEditorPlugin', 'Edit all lyrics as text, next to a picture of each slide'))
         self.mode_switch.layout().setContentsMargins(0, 0, 0, MODE_SWITCH_MARGIN // 2)
         # At the right end of the tab bar
         self.song_tab_widget.setCornerWidget(self.mode_switch, QtCore.Qt.Corner.TopRightCorner)
@@ -179,6 +181,10 @@ class InteractiveEditSongForm(InteractiveModeMixin, EditSongForm):
     def _verse_items(self):
         return [self.verse_list_widget.item(row, 0) for row in range(self.verse_list_widget.rowCount())]
 
+    def _list_parts(self):
+        return [part for item in self._verse_items()
+                for part in split_verse(item.data(QtCore.Qt.ItemDataRole.UserRole), item.text())]
+
     def _sync_interactive_to_classic(self):
         """
         Write the interactive lyrics to the verse list, which OpenLP validates and saves. Labels alone, such as the one
@@ -217,7 +223,7 @@ class InteractiveEditSongForm(InteractiveModeMixin, EditSongForm):
         if self.is_interactive:
             if self._reject_unlabelled_text():
                 return False
-            self._sync_interactive_to_classic()
+            self._write_to_list()
         return super()._validate_song()
 
     def on_preview(self, button):
@@ -227,12 +233,21 @@ class InteractiveEditSongForm(InteractiveModeMixin, EditSongForm):
         if self.is_interactive and button.objectName() == 'preview_button':
             if self._reject_unlabelled_text():
                 return
-            self._sync_interactive_to_classic()
+            self._write_to_list()
         super().on_preview(button)
 
     def load_song(self, song_id, preview=False):
         super().load_song(song_id, preview)
+        self._load_backgrounds(song_id, self.song.title)
         self._link_preview(SongPreviewLink, preview)
+
+    def new_song(self):
+        super().new_song()
+        self._backgrounds = []
+
+    def save_song(self, preview=False):
+        super().save_song(preview)
+        self._save_backgrounds(self.song.id, self.song.title)
 
     # ---- Verse order and warnings --------------------------------------------------------------------------------
 
